@@ -75,12 +75,12 @@ def fail(status: int, code: str, message: str) -> HTTPException:
 def _sign(tenant_id: str, expires: int) -> str:
     s = get_settings()
     # 合言葉を混ぜるので、合言葉を変えると前のログインはすべて切れる
-    key = f"{s.session_secret}|{s.admin_password}".encode()
+    key = f"{s.session_secret}|{s.admin_passphrase}".encode()
     return hmac.new(key, f"admin.{tenant_id}.{expires}".encode(), hashlib.sha256).hexdigest()
 
 
 def _enabled() -> bool:
-    return len(get_settings().admin_password) >= MIN_PASSWORD
+    return len(get_settings().admin_passphrase) >= MIN_PASSWORD
 
 
 def require_admin(tenant_id: str, request: Request) -> DialogueService:
@@ -104,7 +104,7 @@ async def login(tenant_id: str, body: LoginRequest, request: Request):
         svc.store.hit(tenant_id, f"admin-login-all:{t:%Y%m%d%H}"))
     if minute > LOGIN_PER_MINUTE or hour > LOGIN_PER_HOUR:
         raise fail(429, "rate_limited", "試した回数が多すぎます。少し時間をおいてください")
-    if not hmac.compare_digest(body.password.strip().encode(), get_settings().admin_password.strip().encode()):
+    if not hmac.compare_digest(body.password.strip().encode(), get_settings().admin_passphrase.encode()):
         raise fail(401, "wrong_password", "合言葉が違います")
     expires = int(time.time()) + LOGIN_DAYS * 86400
     res = Response(status_code=204)

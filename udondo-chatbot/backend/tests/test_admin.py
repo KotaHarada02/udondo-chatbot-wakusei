@@ -46,6 +46,18 @@ def test_admin_is_closed_without_a_long_password(client, monkeypatch, password):
     assert client.post(f"{A}/login", json={"password": password}).status_code == 503
 
 
+def test_password_is_derived_from_the_server_key_when_unset(client, monkeypatch):
+    monkeypatch.setenv("ADMIN_PASSWORD", "")
+    monkeypatch.setenv("SUPABASE_SERVICE_ROLE_KEY", "server-only-key")
+    api.get_settings.cache_clear()
+    derived = api.get_settings().admin_passphrase
+    assert len(derived) == 23 and "server-only-key" not in derived
+    assert client.post(f"{A}/login", json={"password": derived}).status_code == 204
+    monkeypatch.setenv("ADMIN_PASSWORD", PASSWORD)
+    api.get_settings.cache_clear()
+    assert client.post(f"{A}/login", json={"password": derived}).status_code == 401
+
+
 def test_wrong_password_and_rate_limit(client, monkeypatch):
     monkeypatch.setenv("ADMIN_PASSWORD", PASSWORD)
     api.get_settings.cache_clear()
