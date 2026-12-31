@@ -17,7 +17,10 @@ import {
 import { LANG_LABEL, OFFLINE_CONFIG, STRINGS, pick } from "./strings"
 
 const TENANT = process.env.NEXT_PUBLIC_TENANT_ID ?? "udondo"
-const CHARACTER_IMAGE = "/images/image.png"
+// 公式漫画9ページの、「ウドンド」の名札が付いたコマから切り出した顔
+const CHARACTER_IMAGE = "/images/udondo.png"
+// 小さく出すと網点が潰れるので、吹き出しの横では滑らかに縮めた絵を使う
+const CHARACTER_FACE = "/images/udondo-face.png"
 
 type BotMessage = {
   id: string
@@ -302,7 +305,7 @@ function BotRow({ m, lang, variant, lineUrl, onFeedback, onOpen }: {
   }
   return (
     <div className="mg-row">
-      <div className="mg-mini mg-tone"><img src={CHARACTER_IMAGE} alt="" /></div>
+      <div className="mg-mini mg-tone"><img src={CHARACTER_FACE} alt="" /></div>
       <div className="mg-row-body">
         <div className={`mg-bubble mg-${variant ?? "rounded"}`} aria-live="polite" aria-busy={m.pending}>
           {m.text ? <p>{m.text}</p> : <span className="mg-typing" aria-label="考えている"><span /><span /><span /></span>}
@@ -343,7 +346,7 @@ function Fallback({ config, lang, lineUrl, onRetry }: { config: ScreenConfig; la
   return (
     <main className="mg-main">
       <div className="mg-row">
-        <div className="mg-mini mg-tone"><img src={CHARACTER_IMAGE} alt="" /></div>
+        <div className="mg-mini mg-tone"><img src={CHARACTER_FACE} alt="" /></div>
         <div className="mg-row-body">
           <div className={`mg-bubble mg-${config.theme.variants.bot_message ?? "rounded"}`}>
             <p>{pick(config.fallback_intro, lang, pick(OFFLINE_CONFIG.fallback_intro, lang, ""))}</p>
