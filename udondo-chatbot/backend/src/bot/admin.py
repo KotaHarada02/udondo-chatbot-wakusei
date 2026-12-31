@@ -15,7 +15,7 @@ from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
 from .api import bundled_knowledge, client_ip, service_for
-from .config import get_settings
+from .config import get_settings, get_tenant
 from .knowledge import merge_answers
 from .service import DialogueService, GuardError, normalize_question, now
 from .store import ANSWER_SOURCE, ResilientStore, Store
@@ -72,21 +72,38 @@ def fail(status: int, code: str, message: str) -> HTTPException:
 
 # --- ログイン ---
 
+def hash_password(password: str, salt: bytes) -> str:
+    digest = hashlib.scrypt(password.strip().encode(), salt=salt, n=2**14, r=8, p=1, dklen=32)
+    return f"{salt.hex()}${digest.hex()}"
+
+
+def _stored_hash(tenant_id: str) -> str:
+    return (get_tenant(tenant_id).config.get("admin") or {}).get("password_hash", "")
+
+
+def _matches(tenant_id: str, password: str) -> bool:
+    if expected := get_settings().admin_password.strip():
+        return hmac.compare_digest(password.strip().encode(), expected.encode())
+    stored = _stored_hash(tenant_id)
+    return hmac.compare_digest(hash_password(password, bytes.fromhex(stored.partition("$")[0])), stored)
+
+
 def _sign(tenant_id: str, expires: int) -> str:
     s = get_settings()
     # 合言葉を混ぜるので、合言葉を変えると前のログインはすべて切れる
-    key = f"{s.session_secret}|{s.admin_passphrase}".encode()
+    key = f"{s.session_secret}|{s.admin_password.strip() or _stored_hash(tenant_id)}".encode()
     return hmac.new(key, f"admin.{tenant_id}.{expires}".encode(), hashlib.sha256).hexdigest()
 
 
-def _enabled() -> bool:
-    return len(get_settings().admin_passphrase) >= MIN_PASSWORD
+def _enabled(tenant_id: str) -> bool:
+    password = get_settings().admin_password.strip()
+    return len(password) >= MIN_PASSWORD if password else bool(_stored_hash(tenant_id))
 
 
 def require_admin(tenant_id: str, request: Request) -> DialogueService:
     svc = service_for(tenant_id)
     expires, _, sig = request.cookies.get(COOKIE, "").partition(".")
-    valid = _enabled() and expires.isascii() and expires.isdigit() and int(expires) > time.time() \
+    valid = _enabled(tenant_id) and expires.isascii() and expires.isdigit() and int(expires) > time.time() \
         and hmac.compare_digest(sig.encode(), _sign(tenant_id, int(expires)).encode())
     if not valid:
         raise fail(401, "unauthorized", "ログインしてください")
@@ -96,7 +113,7 @@ def require_admin(tenant_id: str, request: Request) -> DialogueService:
 @router.post("/login", status_code=204)
 async def login(tenant_id: str, body: LoginRequest, request: Request):
     svc = service_for(tenant_id)
-    if not _enabled():
+    if not _enabled(tenant_id):
         raise fail(503, "admin_disabled", f"管理画面の合言葉がまだ設定されていません。ADMIN_PASSWORD に{MIN_PASSWORD}文字以上を入れてください")
     ip, t = svc.ip_hash(client_ip(request)), now()
     minute, hour = await asyncio.gather(
@@ -104,7 +121,7 @@ async def login(tenant_id: str, body: LoginRequest, request: Request):
         svc.store.hit(tenant_id, f"admin-login-all:{t:%Y%m%d%H}"))
     if minute > LOGIN_PER_MINUTE or hour > LOGIN_PER_HOUR:
         raise fail(429, "rate_limited", "試した回数が多すぎます。少し時間をおいてください")
-    if not hmac.compare_digest(body.password.strip().encode(), get_settings().admin_passphrase.encode()):
+    if not await asyncio.to_thread(_matches, tenant_id, body.password):
         raise fail(401, "wrong_password", "合言葉が違います")
     expires = int(time.time()) + LOGIN_DAYS * 86400
     res = Response(status_code=204)

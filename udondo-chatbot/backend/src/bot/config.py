@@ -1,9 +1,7 @@
 """環境変数と店の設定を読み込む。"""
 from __future__ import annotations
 
-import base64
 import hashlib
-import hmac
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
@@ -26,7 +24,7 @@ class Settings(BaseSettings):
     # auto は鍵があれば本物、なければ偽物を使う。fake は常に偽物を使う
     bot_mode: str = "auto"
     ip_hash_salt: str = "demo-salt"
-    # 管理画面の合言葉。空なら admin_passphrase が代わりを作る
+    # 管理画面の合言葉。空なら tenant.yaml の admin.password_hash と照らし合わせる
     admin_password: str = ""
 
     model_config = {
@@ -43,17 +41,6 @@ class Settings(BaseSettings):
     @property
     def use_supabase(self) -> bool:
         return bool(self.supabase_url and self.supabase_service_role_key)
-
-    @property
-    def admin_passphrase(self) -> str:
-        """管理画面の合言葉。設定がなければ、サーバーだけが持つ鍵から計算する。鍵を知らない人には推測できない。"""
-        if self.admin_password.strip():
-            return self.admin_password.strip()
-        if not self.supabase_service_role_key:
-            return ""
-        digest = hmac.new(self.supabase_service_role_key.encode(), b"udondo-admin-passphrase", hashlib.sha256).digest()
-        text = base64.b32encode(digest).decode().lower()[:20]
-        return "-".join(text[i:i + 5] for i in range(0, 20, 5))
 
     @property
     def session_secret(self) -> str:
