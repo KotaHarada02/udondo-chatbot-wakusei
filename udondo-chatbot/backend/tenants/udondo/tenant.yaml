@@ -15,7 +15,7 @@ llm:
   # 主役にすると開店してすぐ尽きるので控えに置く。請求のある鍵に替えたら、Gemini 4 を上に移してよい
   models:
     - model: gemini-3.5-flash-lite
-      thinking_level: low
+      thinking_level: minimal
       temperature: 0.3
       hedge_seconds: 6
     - model: gemini-4-helium
