@@ -52,3 +52,7 @@ link_knowledge:
     link_url: https://line.me/R/ti/p/@771ypyse
     # 回答の本文にこの語が出たら、参照の番号がなくてもボタンを付ける
     mention_keywords: [LINE, ライン]
+
+# 管理画面の仮の合言葉のハッシュ。ADMIN_PASSWORD があれば使わない。scripts/new_admin_password.py で作り直す
+admin:
+  password_hash: "e6b351761eaefb8f5f612f30285d47a1$32469ac01a72578aa08ebf7f9ac48786e3d574879c017371b61145bf0bb2b150"
