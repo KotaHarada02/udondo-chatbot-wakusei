@@ -46,6 +46,16 @@ function detectLang(): Lang {
   return "en"
 }
 
+function safeHref(url?: string): string | null {
+  if (!url) return null
+  try {
+    const u = new URL(url)
+    return u.protocol === "https:" || u.protocol === "http:" ? url : null
+  } catch {
+    return null
+  }
+}
+
 function themeStyle(cfg: ScreenConfig): CSSProperties {
   const t = cfg.theme.tokens
   const vars: Record<string, string> = {
@@ -197,7 +207,7 @@ export function MangaApp() {
     })
   }
 
-  const lineUrl = config.links.line_help ?? "#"
+  const lineUrl = safeHref(config.links.line_help)
   const canAsk = !fallback && remaining !== 0
 
   return (
@@ -289,7 +299,7 @@ function Home({ config, lang, onQuick }: { config: ScreenConfig; lang: Lang; onQ
 }
 
 function BotRow({ m, lang, variant, lineUrl, onFeedback, onOpen }: {
-  m: BotMessage; lang: Lang; variant?: string; lineUrl: string
+  m: BotMessage; lang: Lang; variant?: string; lineUrl: string | null
   onFeedback: (resolved: boolean) => void; onOpen: (a: Attachment) => void
 }) {
   const s = STRINGS[lang]
@@ -308,16 +318,18 @@ function BotRow({ m, lang, variant, lineUrl, onFeedback, onOpen }: {
       <div className="mg-row-body">
         <div className={`mg-bubble mg-${variant ?? "rounded"}`} aria-live="polite" aria-busy={m.pending}>
           {m.text ? <p>{m.text}</p> : <span className="mg-typing" aria-label="考えている"><span /><span /><span /></span>}
-          {!m.pending && m.attachments.map((a) =>
-            a.kind === "image" ? (
-              <button key={a.url} type="button" className="mg-link-card" onClick={() => onOpen(a)}>{a.label ?? "画像を見る"}</button>
+          {!m.pending && m.attachments.map((a) => {
+            const href = safeHref(a.url)
+            if (!href) return null
+            return a.kind === "image" ? (
+              <button key={href} type="button" className="mg-link-card" onClick={() => onOpen({ ...a, url: href })}>{a.label ?? "画像を見る"}</button>
             ) : (
-              <a key={a.url} className="mg-link-card" href={a.url} target="_blank" rel="noopener noreferrer">
+              <a key={href} className="mg-link-card" href={href} target="_blank" rel="noopener noreferrer">
                 {s.links[a.label ?? (a.kind === "video" ? "video" : "link")] ?? s.links.link}<ExternalIcon />
               </a>
-            ),
-          )}
-          {!m.pending && m.ook && (
+            )
+          })}
+          {!m.pending && m.ook && lineUrl && (
             <>
               <a className="mg-cta" href={lineUrl} target="_blank" rel="noopener noreferrer">{s.lineHelp}<ExternalIcon /></a>
               <span className="mg-note">{s.lineNote}</span>
@@ -339,7 +351,7 @@ function BotRow({ m, lang, variant, lineUrl, onFeedback, onOpen }: {
   )
 }
 
-function Fallback({ config, lang, lineUrl, onRetry }: { config: ScreenConfig; lang: Lang; lineUrl: string; onRetry: () => void }) {
+function Fallback({ config, lang, lineUrl, onRetry }: { config: ScreenConfig; lang: Lang; lineUrl: string | null; onRetry: () => void }) {
   const s = STRINGS[lang]
   const steps = pick(config.fallback_steps, lang, pick(OFFLINE_CONFIG.fallback_steps, "ja", []))
   return (
@@ -360,21 +372,27 @@ function Fallback({ config, lang, lineUrl, onRetry }: { config: ScreenConfig; la
           </li>
         ))}
       </ol>
-      <a className="mg-cta" href={lineUrl} target="_blank" rel="noopener noreferrer">{s.lineHelp}<ExternalIcon /></a>
-      <span className="mg-note">{s.lineNote}</span>
+      {lineUrl && (
+        <>
+          <a className="mg-cta" href={lineUrl} target="_blank" rel="noopener noreferrer">{s.lineHelp}<ExternalIcon /></a>
+          <span className="mg-note">{s.lineNote}</span>
+        </>
+      )}
       <button type="button" className="mg-cta mg-dark" onClick={onRetry}><RefreshIcon />{s.retry}</button>
     </main>
   )
 }
 
 function Viewer({ a, closeLabel, onClose }: { a: Attachment; closeLabel: string; onClose: () => void }) {
+  const src = safeHref(a.url)
+  if (!src) return null
   return (
     <div className="mg-viewer" role="dialog" aria-modal="true" aria-label={a.label}>
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
         <span className="mg-display">{a.label}</span>
         <button type="button" className="mg-hbtn" style={{ color: "#fff" }} aria-label={closeLabel} onClick={onClose}><CloseIcon /></button>
       </div>
-      <img src={a.url} alt={a.label ?? ""} />
+      <img src={src} alt={a.label ?? ""} />
     </div>
   )
 }

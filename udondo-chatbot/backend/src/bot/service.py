@@ -84,6 +84,7 @@ class DialogueService:
         # 無料枠では実際の請求がないので、費用の上限で会話を止めない
         self.paid = tenant.config["llm"].get("billing", "paid") == "paid"
         self._answers: dict[tuple[str, str, str], CachedAnswer] = {}
+        self._in_flight: set[str] = set()
         self._quick = {normalize_question(q) for qs in tenant.copy.get("quick_questions", {}).values() for q in qs}
 
     def ip_hash(self, ip: str) -> str:
@@ -112,8 +113,12 @@ class DialogueService:
         payload, _, _ = session_id.rpartition(".")
         if not payload or not hmac.compare_digest(self._sign(payload).encode(), session_id.encode()):
             return None
-        issued, _, lang = payload.split(".")
-        if now() - datetime.fromtimestamp(int(issued), JST) > self.TOKEN_MAX_AGE:
+        try:
+            issued, _, lang = payload.split(".")
+            issued_dt = datetime.fromtimestamp(int(issued), JST)
+        except ValueError:
+            return None
+        if now() - issued_dt > self.TOKEN_MAX_AGE:
             return None
         row = self._new_session(session_id, lang, ip, now())
         await self.store.create_session(row)
@@ -152,12 +157,24 @@ class DialogueService:
             raise GuardError(503, "daily_cap", "本日の上限に達しました")
 
     async def chat(self, session: dict[str, Any], message: str, language: str | None) -> AsyncIterator[Event]:
+        sid = session["id"]
+        if sid in self._in_flight:
+            yield Event("degraded", {"reason": "rate_limited"})
+            return
+        self._in_flight.add(sid)
+        try:
+            async for ev in self._chat_impl(session, message, language):
+                yield ev
+        finally:
+            self._in_flight.discard(sid)
+
+    async def _chat_impl(self, session: dict[str, Any], message: str, language: str | None) -> AsyncIterator[Event]:
         limits = self.tenant.limits
         ui_lang = language if language in self.tenant.languages else session["language"]
         lang = answer_language(message, ui_lang)
         seq = session["turn_count"] + 1
         remaining = limits["session_turns"] - seq
-        turn_id = f"{session['id']}-{seq}"
+        turn_id = f"{session['id']}-{seq}-{secrets.token_hex(4)}"
         if seq > limits["session_turns"]:
             yield Event("degraded", {"reason": "session_limit"})
             return
@@ -199,11 +216,13 @@ class DialogueService:
         contents = build_contents(history, ui_lang, text)
 
         first_ms = None
+        leaked = False
         for attempt in range(2):
             splitter = MetaSplitter()
             body: list[str] = []
             usage = Usage(model=getattr(self.llm, "model", self.llm.name))
             meta_sent = False
+            leaked = False
             try:
                 async for piece in self._generate(system, contents, usage):
                     out = splitter.feed(piece)
@@ -216,12 +235,17 @@ class DialogueService:
                         yield self._meta_event(turn_id, lang, splitter.meta, kb)
                     if out:
                         body.append(out)
+                        if looks_leaked("".join(body)):
+                            leaked = True
+                            break
                         first_ms = first_ms or _ms(started)
                         yield Event("delta", {"text": out})
                 tail = splitter.finish()
-                if tail:
+                if not leaked and tail:
                     body.append(tail)
-                if not meta_sent and not (splitter.meta and splitter.meta.safety):
+                    if looks_leaked("".join(body)):
+                        leaked = True
+                if not meta_sent and not leaked and not (splitter.meta and splitter.meta.safety):
                     yield self._meta_event(turn_id, lang, splitter.meta, kb)
                     if tail:
                         yield Event("delta", {"text": tail})
@@ -256,16 +280,21 @@ class DialogueService:
             bot_text, safety_id = ans.text, meta.safety
         else:
             bot_text, safety_id = "".join(body).strip(), None
-            if looks_leaked(bot_text):
+            if leaked or looks_leaked(bot_text):
+                leaked = True
                 bot_text = "すまん、それには答えられないんだ。店の使い方なら何でも聞いてくれ。"
-                yield Event("delta", {"text": "\n" + bot_text})
+                if not meta_sent:
+                    yield Event("meta", {"turn_id": turn_id, "language": lang, "emotion": "sorry", "refs": [],
+                                         "out_of_knowledge": False, "attachments": []})
+                yield Event("reset", {"turn_id": turn_id})
+                yield Event("delta", {"text": bot_text})
 
-        row = base | {"bot_text": bot_text, "emotion": meta.emotion if meta else "neutral",
-                      "refs": [k.id for k in kb.resolve(meta.refs)] if meta else [],
-                      "out_of_knowledge": bool(meta and meta.out_of_knowledge), "safety_id": safety_id,
+        row = base | {"bot_text": bot_text, "emotion": "sorry" if leaked else (meta.emotion if meta else "neutral"),
+                      "refs": [] if leaked else ([k.id for k in kb.resolve(meta.refs)] if meta else []),
+                      "out_of_knowledge": False if leaked else bool(meta and meta.out_of_knowledge), "safety_id": safety_id,
                       "latency_first_ms": first_ms, "latency_total_ms": _ms(started)}
         cost = await self._finish(session, row, usage)
-        if meta and not (meta.broken or meta.safety or meta.out_of_knowledge or looks_leaked("".join(body))) and bot_text:
+        if meta and not (meta.broken or meta.safety or meta.out_of_knowledge or leaked) and bot_text:
             self._remember(cache_key, CachedAnswer(meta, bot_text))
         if row["out_of_knowledge"]:
             await self.store.add_unanswered({"id": f"{turn_id}-ook", "tenant_id": self.tenant.id,
@@ -276,7 +305,7 @@ class DialogueService:
 
     async def preview(self, kb: KnowledgeBase, question: str) -> dict[str, Any]:
         """渡された知識で答えたらどうなるかを試す。会話としては記録しない。"""
-        text = clean_input(question, self.tenant.limits["question_chars"])
+        text = mask_pii(clean_input(question, self.tenant.limits["question_chars"]))
         lang = answer_language(text, "ja")
         if kind := self.safety.detect(text):
             return {"text": self.safety.answer(kind, lang).text, "out_of_knowledge": False}
@@ -297,7 +326,10 @@ class DialogueService:
         meta = splitter.meta
         if meta and meta.safety:
             return {"text": self.safety.answer(meta.safety, lang).text, "out_of_knowledge": False}
-        return {"text": body.strip(), "out_of_knowledge": bool(meta and meta.out_of_knowledge)}
+        res_text = body.strip()
+        if looks_leaked(res_text):
+            return {"text": "すまん、それには答えられないんだ。店の使い方なら何でも聞いてくれ。", "out_of_knowledge": False}
+        return {"text": res_text, "out_of_knowledge": bool(meta and meta.out_of_knowledge)}
 
     def _cached(self, key: tuple[str, str, str] | None) -> CachedAnswer | None:
         hit = self._answers.get(key) if key else None
@@ -366,8 +398,10 @@ class DialogueService:
         await asyncio.gather(*writes)
         return cost
 
-    async def feedback(self, session_id: str, turn_id: str, resolved: bool) -> None:
-        await self._load_session(session_id)
+    async def feedback(self, session_id: str, turn_id: str, resolved: bool, ip: str = "") -> None:
+        if ip:
+            await self._rate_limit(ip)
+        await self._load_session(session_id, ip)
         if not await self.store.set_resolved(self.tenant.id, session_id, turn_id, resolved):
             raise GuardError(404, "not_found", "ターンがありません")
         if not resolved:

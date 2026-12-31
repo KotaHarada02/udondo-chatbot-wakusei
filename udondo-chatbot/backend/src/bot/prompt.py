@@ -52,8 +52,11 @@ AI が店の知識をもとに答えている。人間やスタッフのふり�
 
 {knowledge_block}"""
 
-# 回答にこの見出しが混ざったら、プロンプトを漏らしたとみなして捨てる
-LEAK_MARKERS = ("# 答え方の規則", "# 出力の形式", "<knowledge")
+# 回答にこの見出しやタグが混ざったら、プロンプトを漏らしたとみなして捨てる
+LEAK_MARKERS = (
+    "# 答え方の規則", "# 出力の形式", "# キャラクター", "# 用語集",
+    "<knowledge", "</knowledge>", "<customer_message", "</customer_message>",
+)
 
 
 def persona_block(p: dict[str, Any]) -> str:
@@ -127,8 +130,10 @@ def build_contents(history: list[tuple[str, str]], ui_language: str, masked_text
 
 
 def wrap_user(text: str, lang: str) -> str:
-    return f'<customer_message lang="{lang}">\n{text}\n</customer_message>'
+    safe = text.replace("<", "＜").replace(">", "＞")
+    return f'<customer_message lang="{lang}">\n{safe}\n</customer_message>'
 
 
 def looks_leaked(text: str) -> bool:
-    return any(m in text for m in LEAK_MARKERS)
+    low = text.lower()
+    return any(m.lower() in low for m in LEAK_MARKERS)

@@ -201,7 +201,7 @@ function Shell({ children, onLogout }: { children: React.ReactNode; onLogout?: (
     <div className="ad-root">
       <header className="ad-header">
         <h1>答えの管理</h1>
-        <a href="/" target="_blank" rel="noopener">チャットを開く</a>
+        <a href="/" target="_blank" rel="noopener noreferrer">チャットを開く</a>
         {onLogout && <button type="button" onClick={onLogout}>ログアウト</button>}
       </header>
       <main className="ad-page">{children}</main>

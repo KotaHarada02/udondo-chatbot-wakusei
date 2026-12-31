@@ -3,6 +3,7 @@
     .venv/bin/python scripts/new_admin_password.py
 """
 import base64
+import os
 import re
 import secrets
 import sys
@@ -27,5 +28,7 @@ def put(path: Path, pattern: str, line: str) -> None:
 raw = base64.b32encode(secrets.token_bytes(13)).decode().lower()[:20]
 password = "-".join(raw[i:i + 5] for i in range(0, 20, 5))
 put(TENANTS_DIR / "udondo" / "tenant.yaml", r'^  password_hash: .*$', f'  password_hash: "{hash_password(password, secrets.token_bytes(16))}"')
-put(BACKEND_DIR.parent / ".env.local", r"^ADMIN_PASSWORD=.*$", f"ADMIN_PASSWORD={password}")
+env_path = BACKEND_DIR.parent / ".env.local"
+put(env_path, r"^ADMIN_PASSWORD=.*$", f"ADMIN_PASSWORD={password}")
+os.chmod(env_path, 0o600)
 print("合言葉を .env.local の ADMIN_PASSWORD に書いた。tenant.yaml をコミットして本番に出すと有効になる")

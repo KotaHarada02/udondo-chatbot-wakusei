@@ -2,6 +2,9 @@
 from __future__ import annotations
 
 import hashlib
+import logging
+import re
+import secrets
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
@@ -10,9 +13,12 @@ import yaml
 from pydantic import Field
 from pydantic_settings import BaseSettings
 
+log = logging.getLogger(__name__)
 BACKEND_DIR = Path(__file__).resolve().parents[2]
 TENANTS_DIR = BACKEND_DIR / "tenants"
 _ENV_FILE = BACKEND_DIR.parent / ".env.local"
+_EPHEMERAL_SECRET = secrets.token_hex(32)
+TENANT_ID_RE = re.compile(r"^[a-z0-9](?:[a-z0-9_-]{0,62}[a-z0-9])?$")
 
 
 class Settings(BaseSettings):
@@ -26,6 +32,8 @@ class Settings(BaseSettings):
     ip_hash_salt: str = "demo-salt"
     # 管理画面の合言葉。空なら tenant.yaml の admin.password_hash と照らし合わせる
     admin_password: str = ""
+    # Vercel 以外のプロキシ配下で X-Forwarded-For / X-Real-IP を信頼する場合のみ true にする
+    trust_proxy_headers: bool = False
 
     model_config = {
         "env_file": str(_ENV_FILE) if _ENV_FILE.exists() else None,
@@ -45,6 +53,9 @@ class Settings(BaseSettings):
     @property
     def session_secret(self) -> str:
         """セッションの署名に使う秘密。IP_HASH_SALT を入れ忘れても推測されないよう、サーバーだけが持つ鍵も混ぜる。"""
+        if self.ip_hash_salt == "demo-salt" and not self.gemini_api_key and not self.supabase_service_role_key:
+            log.warning("秘密情報が未設定のため、このプロセス限りの一時的な署名鍵を使う")
+            return hashlib.sha256(_EPHEMERAL_SECRET.encode()).hexdigest()
         return hashlib.sha256(f"{self.ip_hash_salt}|{self.gemini_api_key}|{self.supabase_service_role_key}".encode()).hexdigest()
 
 
@@ -57,8 +68,16 @@ class Tenant:
     """tenants/<tenant_id>/ の設定ファイルをまとめて持つ。"""
 
     def __init__(self, tenant_id: str, root: Path = TENANTS_DIR):
-        base = root / tenant_id
-        if not base.is_dir():
+        if not TENANT_ID_RE.fullmatch(tenant_id):
+            raise KeyError(tenant_id)
+        root_resolved = root.resolve()
+        base = (root_resolved / tenant_id).resolve()
+        if (
+            base.parent != root_resolved
+            or not base.is_dir()
+            or not (base / "tenant.yaml").is_file()
+            or not any(p.name == tenant_id and p.is_dir() for p in root_resolved.iterdir())
+        ):
             raise KeyError(tenant_id)
         self.id = tenant_id
         self.config: dict[str, Any] = self._load(base / "tenant.yaml")

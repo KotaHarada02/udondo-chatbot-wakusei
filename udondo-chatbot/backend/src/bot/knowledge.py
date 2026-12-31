@@ -11,12 +11,25 @@ import unicodedata
 from collections import Counter
 from dataclasses import dataclass, field, replace
 from typing import Any, Callable
+from urllib.parse import urlparse
 
 import yaml
 
 from .config import TENANTS_DIR
 
 VIDEO_HOSTS = ("youtu.be", "youtube.com")
+
+
+def _safe_url(url: str | None) -> str | None:
+    if not url or not isinstance(url, str):
+        return None
+    s = url.strip()
+    p = urlparse(s)
+    return s if p.scheme in ("https", "http") and bool(p.netloc) else None
+
+
+def _host_matches(host: str, domain: str) -> bool:
+    return host == domain or host.endswith("." + domain)
 
 
 @dataclass
@@ -33,22 +46,26 @@ class KnowledgeItem:
 
     def attachments(self) -> list[dict[str, str]]:
         out = []
-        if self.video_url:
-            out.append({"kind": "video", "url": self.video_url, "label": link_label(self.video_url)})
-        if self.link_url:
-            out.append({"kind": "link", "url": self.link_url, "label": link_label(self.link_url)})
+        if v := _safe_url(self.video_url):
+            out.append({"kind": "video", "url": v, "label": link_label(v)})
+        if l := _safe_url(self.link_url):
+            out.append({"kind": "link", "url": l, "label": link_label(l)})
         return out
 
 
-# リンクのボタンの名前。行き先から決める。画面側で言語ごとの文言に置き換える
-LINK_LABELS = (("line.me", "line"), ("maps.app.goo.gl", "map"), ("google.com/maps", "map"),
-               ("youtu", "video"), ("マンガ", "manga"))
-
-
 def link_label(url: str) -> str:
-    for needle, label in LINK_LABELS:
-        if needle in url:
-            return label
+    """リンクのボタンの名前。行き先のホスト名とパスから決める。画面側で言語ごとの文言に置き換える。"""
+    p = urlparse(url)
+    host = (p.hostname or "").lower()
+    path = p.path
+    if _host_matches(host, "line.me"):
+        return "line"
+    if host == "maps.app.goo.gl" or (_host_matches(host, "google.com") and path.startswith("/maps")):
+        return "map"
+    if _host_matches(host, "youtu.be") or _host_matches(host, "youtube.com"):
+        return "video"
+    if "マンガ" in path:
+        return "manga"
     return "link"
 
 
@@ -56,14 +73,15 @@ def from_supabase_row(row: dict[str, Any]) -> KnowledgeItem:
     """Supabase の knowledge_base の1行を標準の形に変える。"""
     meta = row.get("metadata") or {}
     video = link = None
-    url = meta.get("youtube_url")
+    url = _safe_url(meta.get("youtube_url"))
     if url:
+        host = (urlparse(url).hostname or "").lower()
         # 漫画のページの URL が youtube_url に入った行があるので、動画以外はリンクに回す
-        if any(h in url for h in VIDEO_HOSTS):
+        if any(_host_matches(host, h) for h in VIDEO_HOSTS):
             video = url
         else:
             link = url
-    link = link or meta.get("line_url") or meta.get("google_maps_url")
+    link = link or _safe_url(meta.get("line_url")) or _safe_url(meta.get("google_maps_url"))
     return KnowledgeItem(
         id=str(row["id"]),
         question=row.get("title") or "",

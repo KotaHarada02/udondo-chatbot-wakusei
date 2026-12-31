@@ -85,7 +85,7 @@ http://localhost:3000 を開く。画面の `/api/v1` への通信は手元の F
 
 Supabase は会話と未回答の質問の記録と、管理画面で書いた答えに使う。つながらないときはメモリに切り替えて会話を続け、その間の記録は残らない。無料のプロジェクトは7日ほど使われないと止まる。`frontend/vercel.json` の `crons` が毎日4時台に `/api/v1/t/udondo/health` を呼び、DB を読んで止まりにくくしている。止まったかどうかは、同じ URL の `store` が `db` かどうかで確かめる。
 
-1. Supabase の SQL エディタで `supabase/migrations/001_bot_tables.sql` と `003_protect_knowledge_base.sql` を流す
+1. Supabase の SQL エディタで `supabase/migrations/001_bot_tables.sql`、`003_protect_knowledge_base.sql`、`004_security_hardening.sql` を流す
 2. `.env.local` と Vercel の環境変数に `NEXT_PUBLIC_SUPABASE_URL` とサービスロールの鍵 `SUPABASE_SERVICE_ROLE_KEY` を入れる
 
 サービスロールの鍵はサーバーだけが使う。画面のコードには渡さない。
