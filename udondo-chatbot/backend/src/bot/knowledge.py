@@ -2,13 +2,14 @@
 from __future__ import annotations
 
 import csv
+import hashlib
 import json
 import math
 import re
 import time
 import unicodedata
 from collections import Counter
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any, Callable
 
 import yaml
@@ -84,6 +85,24 @@ def load_bundled(tenant_id: str) -> KnowledgeBase:
     return KnowledgeBase(items, version=version[:19])
 
 
+def merge_answers(base: KnowledgeBase, rows: list[dict[str, Any]]) -> KnowledgeBase:
+    """管理画面で書いた答えを、リポジトリの知識に重ねる。replaces がある行は、その ID の知識の文を差し替える。"""
+    rows = [r for r in rows if r["is_active"]]
+    if not rows:
+        return base
+    items = {k.id: k for k in base.items}
+    for r in rows:
+        target = (r.get("metadata") or {}).get("replaces")
+        if target in items:
+            # 動画やリンクのボタンは元の知識のものを残す
+            items[target] = replace(items[target], question=r["title"], answer=r["content"])
+        elif not target:
+            items[r["id"]] = KnowledgeItem(id=r["id"], question=r["title"], answer=r["content"], category="about")
+    # 版が変わると、使い回していた前の答えも使われなくなる
+    digest = hashlib.sha256(json.dumps([[r["id"], r["title"], r["content"]] for r in rows]).encode()).hexdigest()[:8]
+    return KnowledgeBase(list(items.values()), version=f"{base.version}-{digest}")
+
+
 def bigrams(text: str) -> Counter[str]:
     """表記の揺れをならし、2文字ずつに区切る。"""
     t = re.sub(r"[\W_]+", "", unicodedata.normalize("NFKC", text).lower())
@@ -147,9 +166,9 @@ class KnowledgeBase:
 
 
 class KnowledgeCache:
-    """知識を数分だけ手元に持ち、毎回の読み込みを避ける。"""
+    """知識を1分だけ手元に持ち、毎回の読み込みを避ける。店が書いた答えは、遅くとも1分で全部のサーバーに届く。"""
 
-    def __init__(self, loader: Callable[[], KnowledgeBase], ttl_seconds: int = 300):
+    def __init__(self, loader: Callable[[], KnowledgeBase], ttl_seconds: int = 60):
         self._loader = loader
         self._ttl = ttl_seconds
         self._value: KnowledgeBase | None = None
@@ -160,3 +179,6 @@ class KnowledgeCache:
             self._value = self._loader()
             self._at = time.monotonic()
         return self._value
+
+    def clear(self) -> None:
+        self._value = None

@@ -24,6 +24,8 @@ class Settings(BaseSettings):
     # auto は鍵があれば本物、なければ偽物を使う。fake は常に偽物を使う
     bot_mode: str = "auto"
     ip_hash_salt: str = "demo-salt"
+    # 管理画面の合言葉。空か短すぎるときは管理画面を開けない
+    admin_password: str = ""
 
     model_config = {
         "env_file": str(_ENV_FILE) if _ENV_FILE.exists() else None,

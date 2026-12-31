@@ -6,18 +6,30 @@
 
 | 部分 | 中身 |
 |---|---|
-| `frontend/` | Next.js。漫画のコマの見た目の客の画面 |
+| `frontend/` | Next.js。漫画のコマの見た目の客の画面と、店の人が使う管理画面 `/admin` |
 | `backend/` | FastAPI。`/api/v1/t/{tenant_id}/sessions`、`/chat`、`/feedback` を持つ。形は本番の API 仕様と同じ |
 | `backend/tenants/udondo/` | 店の設定。ペルソナ、緊急時の定型文、画面の文言、テーマ |
-| `backend/tenants/udondo/knowledge.csv` | 店の知識。答えはすべてここを根拠にする |
+| `backend/tenants/udondo/knowledge.csv` | 店の知識。答えはここと、管理画面で書いた答えを根拠にする |
 | `backend/eval/` | 評価用の質問と採点のスクリプト |
 | `supabase/migrations/` | Supabase に流す SQL |
 
 鍵がないときは偽の LLM で動くので、画面の確認だけなら鍵は要らない。
 
-## 答えの内容を直す
+## 管理画面で答えを育てる
 
-`knowledge.csv` を直して push する。Supabase の `knowledge_base` テーブルは読まない。`is_active` を `false` にした行は使わない。直したあとは評価を流す。
+`/admin` を開き、合言葉を入れる。合言葉は環境変数 `ADMIN_PASSWORD` に置く。12文字より短いと管理画面は開かない。合言葉を変えると、前のログインはすべて切れる。
+
+- 「届いた質問」には、ウドンドが答えられなかった質問と、客が「まだ困っている」を押した質問が並ぶ。同じ質問は1つにまとまる。答えを書くか、見送る
+- 「返事を試す」を押すと、保存する前にウドンドの返事を確かめられる
+- 「ウドンドの知識」では、足した答えと元からある知識を探して直せる。元からある知識は、いつでも直す前の文に戻せる
+
+書いた答えは Supabase の `knowledge_base` に、`metadata.source` が `admin` の行として入る。ボットは1分ごとに読み直し、`knowledge.csv` に重ねて使う。ほかの行は前の版の残りで、読まない。Supabase が止まると、サーバーが入れ替わったあとは `knowledge.csv` だけで答える。
+
+ボットはこの表の中身を信じて答えるので、外から書き込めないよう `supabase/migrations/003_protect_knowledge_base.sql` を流しておく。
+
+## 元の知識を直す
+
+`knowledge.csv` を直して push する。`is_active` を `false` にした行は使わない。直したあとは評価を流す。
 
 ```bash
 cd backend
@@ -67,9 +79,9 @@ http://localhost:3000 を開く。画面の `/api/v1` への通信は手元の F
 
 ## Supabase の準備
 
-Supabase は会話と未回答の質問の記録に使う。つながらないときはメモリに切り替えて会話を続け、その間の記録は残らない。無料のプロジェクトは7日ほど使われないと止まるので、`/api/v1/t/udondo/health` の `store` が `db` かどうかで確かめる。
+Supabase は会話と未回答の質問の記録と、管理画面で書いた答えに使う。つながらないときはメモリに切り替えて会話を続け、その間の記録は残らない。無料のプロジェクトは7日ほど使われないと止まる。`frontend/vercel.json` の `crons` が毎日4時台に `/api/v1/t/udondo/health` を呼び、DB を読んで止まりにくくしている。止まったかどうかは、同じ URL の `store` が `db` かどうかで確かめる。
 
-1. Supabase の SQL エディタで `supabase/migrations/001_bot_tables.sql` を流す
+1. Supabase の SQL エディタで `supabase/migrations/001_bot_tables.sql` と `003_protect_knowledge_base.sql` を流す
 2. `.env.local` と Vercel の環境変数に `NEXT_PUBLIC_SUPABASE_URL` とサービスロールの鍵 `SUPABASE_SERVICE_ROLE_KEY` を入れる
 
 サービスロールの鍵はサーバーだけが使う。画面のコードには渡さない。

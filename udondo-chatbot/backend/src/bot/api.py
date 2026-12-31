@@ -1,6 +1,7 @@
 """客向けの API。docs の openapi.yaml と同じ形にする。"""
 from __future__ import annotations
 
+import asyncio
 import json
 from functools import lru_cache
 from typing import Any
@@ -10,10 +11,10 @@ from fastapi.responses import JSONResponse, Response, StreamingResponse
 from pydantic import BaseModel, Field
 
 from .config import Tenant, get_settings, get_tenant
-from .knowledge import KnowledgeBase, KnowledgeCache, KnowledgeItem, load_bundled
+from .knowledge import KnowledgeBase, KnowledgeCache, KnowledgeItem, load_bundled, merge_answers
 from .llm import Candidate, FakeLLM, GeminiDeveloperLLM, HedgedLLM, gemini_client
 from .service import DialogueService, GuardError
-from .store import MemoryStore, ResilientStore, SupabaseStore
+from .store import MemoryStore, ResilientStore, Store, SupabaseStore
 
 router = APIRouter(prefix="/api/v1")
 
@@ -43,12 +44,21 @@ def _store():
 _services: dict[str, DialogueService] = {}
 
 
-def _knowledge_loader(tenant_id: str):
+def bundled_knowledge(tenant_id: str) -> KnowledgeBase:
     links = [KnowledgeItem(**r) for r in get_tenant(tenant_id).config.get("link_knowledge", [])]
+    kb = load_bundled(tenant_id)
+    return KnowledgeBase(kb.items + links, version=kb.version)
+
+
+def _knowledge_loader(tenant_id: str, store: Store | None = None):
+    answers: list[dict[str, Any]] = []
 
     def load() -> KnowledgeBase:
-        kb = load_bundled(tenant_id)
-        return KnowledgeBase(kb.items + links, version=kb.version)
+        nonlocal answers
+        fresh = store.fetch_answers(tenant_id) if store else None
+        # DB が止まっている間は、最後に読めた答えを使い続ける
+        answers = answers if fresh is None else fresh
+        return merge_answers(bundled_knowledge(tenant_id), answers)
 
     return load
 
@@ -69,7 +79,7 @@ def service_for(tenant_id: str) -> DialogueService:
         except KeyError:
             raise HTTPException(404, detail={"code": "not_found", "message": "店がありません"})
         s = get_settings()
-        cache = KnowledgeCache(_knowledge_loader(tenant_id))
+        cache = KnowledgeCache(_knowledge_loader(tenant_id, _store()))
         llm = _llm(tenant.config["llm"], s.gemini_api_key) if s.use_real_llm else FakeLLM(cache.get)
         _services[tenant_id] = DialogueService(tenant, _store(), llm, cache, s.session_secret)
     return _services[tenant_id]
@@ -117,7 +127,8 @@ async def health(tenant_id: str):
     except Exception:  # noqa: BLE001
         pass
     memory_only = isinstance(svc.store, MemoryStore)
-    return {"llm": svc.llm.name, "knowledge": len(svc.knowledge.get().items),
+    kb = await asyncio.to_thread(svc.knowledge.get)
+    return {"llm": svc.llm.name, "knowledge": len(kb.items),
             "store": "memory" if memory_only or svc.store.degraded else "db"}
 
 
@@ -132,7 +143,9 @@ async def tenant_config(tenant_id: str):
 async def create_session(tenant_id: str, body: SessionRequest, request: Request):
     svc = service_for(tenant_id)
     try:
-        s = await svc.create_session(client_ip(request), body.language)
+        # 最初の質問を待たせないよう、知識もここで読んでおく
+        s, _ = await asyncio.gather(svc.create_session(client_ip(request), body.language),
+                                    asyncio.to_thread(svc.knowledge.get))
     except GuardError as e:
         return error(e)
     return s | {"tenant": screen_config(svc.tenant, svc.llm.name)}

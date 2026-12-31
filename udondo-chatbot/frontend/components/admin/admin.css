@@ -1,0 +1,90 @@
+/* 端を越えて引っ張ったときに、客の画面用の暗い地が見えないようにする */
+html:has(.ad-root), body:has(.ad-root) { background: #f4f2ec; }
+
+/* 店の人の画面。客の画面と同じ白、黒、黄で、飾りは減らして読みやすくする */
+.ad-root {
+  --paper: #ffffff;
+  --ink: #111111;
+  --spot: #ffd23f;
+  --soft: #55534e;
+  --line: #d9d6cf;
+  --ground: #f4f2ec;
+  --alert: #b3201a;
+  --alert-bg: #fff0ee;
+  min-height: 100dvh;
+  background: var(--ground);
+  color: var(--ink);
+  font-family: var(--font-body), "Hiragino Sans", "Noto Sans JP", sans-serif;
+  font-size: 16px;
+  font-weight: 500;
+  line-height: 1.7;
+}
+.ad-root * { box-sizing: border-box; }
+.ad-root p, .ad-root ul { margin: 0; padding: 0; }
+.ad-root button { font: inherit; font-weight: 700; color: inherit; cursor: pointer; }
+.ad-root button:disabled { opacity: 0.45; cursor: default; }
+.ad-root :focus-visible { outline: 3px solid var(--ink); outline-offset: 2px; }
+
+.ad-header { background: var(--ink); color: var(--paper); display: flex; align-items: center; gap: 16px; padding: 10px 16px; padding-top: calc(10px + env(safe-area-inset-top, 0px)); }
+.ad-header h1 { flex-grow: 1; margin: 0; font-weight: 900; font-size: 1.15em; }
+.ad-header a, .ad-header button { min-height: 44px; display: inline-flex; align-items: center; padding: 0; border: 0; background: none; color: inherit; font-size: 0.85em; font-weight: 700; text-decoration: underline; text-underline-offset: 4px; }
+.ad-header :focus-visible { outline-color: var(--spot); }
+
+.ad-page { max-width: 680px; margin: 0 auto; padding: 16px 16px 96px; display: flex; flex-direction: column; gap: 14px; }
+.ad-empty { padding: 40px 8px !important; color: var(--soft); text-align: center; }
+
+.ad-tabs { display: grid; grid-template-columns: 1fr 1fr; border: 2px solid var(--ink); background: var(--paper); }
+.ad-tabs button { min-height: 50px; border: 0; background: none; }
+.ad-tabs button[aria-current="true"] { background: var(--ink); color: var(--paper); }
+.ad-tabs b { margin-left: 8px; font-weight: 900; font-variant-numeric: tabular-nums; }
+
+.ad-filters { display: flex; gap: 8px; }
+.ad-filters button { min-height: 44px; padding: 0 14px; border: 1px solid transparent; background: none; color: var(--soft); font-size: 0.9em; }
+.ad-filters button[aria-pressed="true"] { border-color: var(--ink); background: var(--paper); color: var(--ink); }
+
+.ad-list { list-style: none; display: flex; flex-direction: column; gap: 10px; }
+.ad-card { display: flex; flex-direction: column; gap: 8px; width: 100%; padding: 16px; border: 1px solid var(--line); background: var(--paper); text-align: left; }
+.ad-question { font-size: 1.08em; font-weight: 900; line-height: 1.5; overflow-wrap: anywhere; }
+.ad-meta, .ad-hint { color: var(--soft); font-size: 0.85em; }
+.ad-meta b { color: var(--ink); font-weight: 900; }
+.ad-card summary, .ad-also summary { min-height: 32px; font-size: 0.88em; font-weight: 700; cursor: pointer; }
+.ad-card details p { padding: 4px 0 4px 14px; border-left: 3px solid var(--line); font-size: 0.92em; white-space: pre-wrap; overflow-wrap: anywhere; }
+.ad-item { gap: 4px; }
+.ad-item:hover { border-color: var(--ink); }
+.ad-answer { color: var(--soft); font-size: 0.9em; font-weight: 500; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.ad-tag { align-self: flex-start; margin-top: 4px; padding: 1px 8px; background: var(--spot); font-size: 0.75em; font-weight: 900; }
+.ad-off { background: none; }
+.ad-off .ad-question { color: var(--soft); text-decoration: line-through; }
+.ad-off .ad-tag { background: var(--line); }
+
+.ad-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 4px; }
+.ad-btn { min-height: 46px; padding: 8px 18px; border: 2px solid var(--ink); background: var(--paper); line-height: 1.4; }
+.ad-main { background: var(--spot); }
+.ad-wide { width: 100%; text-align: left; }
+.ad-link { align-self: flex-start; min-height: 44px; border: 0; background: none; padding: 0; color: var(--soft) !important; text-decoration: underline; text-underline-offset: 4px; }
+.ad-back { align-self: flex-start; min-height: 44px; border: 0; background: none; padding: 0; }
+
+.ad-search { display: flex; gap: 8px; }
+.ad-search input { flex: 1 1 0; min-width: 0; }
+.ad-search .ad-btn { flex-shrink: 0; white-space: nowrap; }
+.ad-root input:not([type="checkbox"]), .ad-root textarea { width: 100%; min-height: 46px; padding: 10px 12px; border: 2px solid var(--ink); border-radius: 0; background: var(--paper); color: var(--ink); font: inherit; resize: vertical; }
+.ad-root input[hidden] { display: none; }
+
+.ad-form { display: flex; flex-direction: column; gap: 8px; }
+.ad-form > label { margin-top: 8px; font-weight: 900; }
+.ad-login { max-width: 420px; margin: 32px auto 0; width: 100%; gap: 12px; }
+.ad-also { margin-top: 8px; }
+.ad-also label { display: flex; align-items: center; gap: 10px; min-height: 44px; }
+.ad-also input { width: 20px; height: 20px; accent-color: var(--ink); flex-shrink: 0; }
+
+.ad-tried { margin-top: 8px; scroll-margin-bottom: 96px; padding: 14px; background: var(--paper); border: 1px solid var(--line); display: flex; flex-direction: column; gap: 8px; }
+.ad-says { display: flex; gap: 12px; align-items: flex-start; }
+.ad-says img { border: 2px solid var(--ink); flex-shrink: 0; }
+.ad-says p { font-weight: 700; white-space: pre-wrap; overflow-wrap: anywhere; }
+.ad-error { padding: 12px 14px !important; border: 2px solid var(--alert); background: var(--alert-bg); color: var(--alert); font-weight: 700; }
+div.ad-error { display: flex; flex-direction: column; gap: 10px; align-items: flex-start; }
+.ad-submit { position: sticky; bottom: 0; display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 8px; padding: 10px 0 calc(10px + env(safe-area-inset-bottom, 0px)); background: var(--ground); }
+
+.ad-toast { position: fixed; left: 16px; right: 16px; bottom: calc(16px + env(safe-area-inset-bottom, 0px)); z-index: 10; max-width: 648px; margin: 0 auto; padding: 12px 16px; background: var(--ink); color: var(--paper); display: flex; align-items: center; gap: 12px; font-weight: 700; font-size: 0.92em; }
+.ad-toast span { flex-grow: 1; overflow-wrap: anywhere; }
+.ad-toast button { min-height: 44px; flex-shrink: 0; border: 0; background: none; color: var(--spot); text-decoration: underline; text-underline-offset: 4px; }
