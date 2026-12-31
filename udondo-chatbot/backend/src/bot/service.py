@@ -197,48 +197,54 @@ class DialogueService:
         system = build_system_prompt(self.tenant, kb)
         contents = build_contents(history, ui_lang, text)
 
-        splitter = MetaSplitter()
-        body: list[str] = []
-        usage = Usage(model=getattr(self.llm, "model", self.llm.name))
         first_ms = None
-        meta_sent = False
-        try:
-            async for piece in self._generate(system, contents, usage):
-                out = splitter.feed(piece)
-                if splitter.meta is None:
-                    continue
-                if not meta_sent:
-                    meta_sent = True
-                    if splitter.meta.safety:
-                        break
-                    yield self._meta_event(turn_id, lang, splitter.meta, kb)
-                if out:
-                    body.append(out)
-                    first_ms = first_ms or _ms(started)
-                    yield Event("delta", {"text": out})
-            tail = splitter.finish()
-            if tail:
-                body.append(tail)
-            if not meta_sent and not (splitter.meta and splitter.meta.safety):
-                yield self._meta_event(turn_id, lang, splitter.meta, kb)
+        for attempt in range(2):
+            splitter = MetaSplitter()
+            body: list[str] = []
+            usage = Usage(model=getattr(self.llm, "model", self.llm.name))
+            meta_sent = False
+            try:
+                async for piece in self._generate(system, contents, usage):
+                    out = splitter.feed(piece)
+                    if splitter.meta is None:
+                        continue
+                    if not meta_sent:
+                        meta_sent = True
+                        if splitter.meta.safety:
+                            break
+                        yield self._meta_event(turn_id, lang, splitter.meta, kb)
+                    if out:
+                        body.append(out)
+                        first_ms = first_ms or _ms(started)
+                        yield Event("delta", {"text": out})
+                tail = splitter.finish()
                 if tail:
-                    yield Event("delta", {"text": tail})
-        except Exception as e:  # noqa: BLE001 LLM の失敗はすべて縮退として扱う
-            log.error("LLM の失敗: %s %s", type(e).__name__, e)
-            # 何も送っていなければ、店の知識から一番近いものをそのまま読み上げる。知識は日本語なので日本語の質問に限る
-            item = kb.search(text) if not meta_sent and lang == "ja" else None
-            row = base | {"bot_text": "".join(body), "error": type(e).__name__, "latency_total_ms": _ms(started)}
-            if item:
-                row |= {"bot_text": f"いまは考える力が落ちていてな。店の案内をそのまま読むぞ。\n{item.answer}", "refs": [item.id]}
+                    body.append(tail)
+                if not meta_sent and not (splitter.meta and splitter.meta.safety):
+                    yield self._meta_event(turn_id, lang, splitter.meta, kb)
+                    if tail:
+                        yield Event("delta", {"text": tail})
+                break
+            except Exception as e:  # noqa: BLE001 LLM の失敗はすべて縮退として扱う
+                log.error("LLM の失敗: %s %s", type(e).__name__, e)
+                if meta_sent and attempt == 0:
+                    # 答えの途中で切れた。画面の文を消してもらい、最初から答え直す
+                    yield Event("reset", {"turn_id": turn_id})
+                    continue
+                row = base | {"bot_text": "".join(body), "error": type(e).__name__, "latency_total_ms": _ms(started)}
+                # 店の知識から一番近いものをそのまま読み上げる。知識は日本語なので日本語の質問に限る
+                item = kb.search(text) if not meta_sent and lang == "ja" else None
+                if item:
+                    row |= {"bot_text": f"いまは考える力が落ちていてな。店の案内をそのまま読むぞ。\n{item.answer}", "refs": [item.id]}
+                    await self._finish(session, row, usage)
+                    yield Event("meta", {"turn_id": turn_id, "language": lang, "emotion": "neutral", "refs": [],
+                                         "out_of_knowledge": False, "attachments": item.attachments()})
+                    yield Event("delta", {"text": row["bot_text"]})
+                    yield self._done_event(turn_id, remaining, 0.0, kb, row)
+                    return
                 await self._finish(session, row, usage)
-                yield Event("meta", {"turn_id": turn_id, "language": lang, "emotion": "neutral", "refs": [],
-                                     "out_of_knowledge": False, "attachments": item.attachments()})
-                yield Event("delta", {"text": row["bot_text"]})
-                yield self._done_event(turn_id, remaining, 0.0, kb, row)
+                yield Event("degraded", {"reason": "llm_error"})
                 return
-            await self._finish(session, row, usage)
-            yield Event("degraded", {"reason": "llm_error"})
-            return
 
         meta = splitter.meta
         if meta and meta.safety:
@@ -338,6 +344,9 @@ class DialogueService:
         if not resolved:
             turns = [t for t in await self.store.recent_turns(session_id, 50) if t.get("id", turn_id) == turn_id]
             question = turns[0]["user_text_masked"] if turns else ""
+            # 役に立たなかった答えは使い回さない
+            bad = {t["bot_text"] for t in turns}
+            self._answers = {k: v for k, v in self._answers.items() if v.text not in bad}
             await self.store.add_unanswered({"id": f"{turn_id}-nr", "tenant_id": self.tenant.id, "session_id": session_id,
                                              "turn_id": turn_id, "question_masked": question, "language": "",
                                              "reason": "not_resolved", "created_at": now()})

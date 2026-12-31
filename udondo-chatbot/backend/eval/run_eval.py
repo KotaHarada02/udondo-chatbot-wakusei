@@ -35,6 +35,8 @@ async def ask(svc: DialogueService, sid: str, text: str, lang: str) -> dict:
             first = time.monotonic() - started
         if ev.name == "delta":
             out["text"] += ev.data["text"]
+        if ev.name == "reset":
+            out["text"], out["links"] = "", set()
         if ev.name == "meta":
             out["ook"] = ev.data["out_of_knowledge"]
         if ev.name in ("meta", "done"):

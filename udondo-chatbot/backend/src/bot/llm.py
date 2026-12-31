@@ -142,7 +142,7 @@ class HedgedLLM:
                         c, agen, u = running.pop(task)
                         err = task.exception()
                         if err is None and winner is None:
-                            winner = (task.result(), agen, u)
+                            winner = (task.result(), c, agen, u)
                         elif err is not None:
                             self._pause(c, err)
                     if winner is None and waiting:
@@ -152,11 +152,15 @@ class HedgedLLM:
         finally:
             for task in running:
                 task.cancel()
-        first, agen, u = winner
+        first, c, agen, u = winner
         try:
             yield first
             async for piece in agen:
                 yield piece
+        except Exception as e:
+            # 途中で切れたモデルも休ませ、答え直すときに別のモデルを使う
+            self._pause(c, e)
+            raise
         finally:
             usage.copy_from(u)
 

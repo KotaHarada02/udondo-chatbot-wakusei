@@ -180,6 +180,14 @@ def test_same_question_is_answered_from_cache(client):
     text = lambda evs: "".join(d["text"] for n, d in evs if n == "delta")
     assert len(calls) == 1 and text(first) == text(second) and second[0][1]["refs"] == first[0][1]["refs"]
 
+    # 「まだ困っている」と言われた答えは作り直す
+    s = start(client)
+    done = parse_sse(ask(client, s["session_id"], "麺の茹で方と茹で時間を教えて").text)[-1][1]
+    client.post("/api/v1/t/udondo/feedback", json={"turn_id": done["turn_id"], "resolved": False},
+                headers={"X-Session-Id": s["session_id"]})
+    ask(client, start(client)["session_id"], "麺の茹で方と茹で時間を教えて")
+    assert len(calls) == 2
+
 
 def test_knowledge_is_read_out_when_every_model_fails(client):
     from src.bot.api import service_for
@@ -199,3 +207,21 @@ def test_knowledge_is_read_out_when_every_model_fails(client):
 
 def test_health(client):
     assert client.get("/api/v1/t/udondo/health").json() == {"llm": "fake", "knowledge": 44, "store": "memory"}
+
+
+def test_answer_cut_off_midway_is_restarted(client):
+    from src.bot.api import service_for
+
+    calls = []
+
+    async def flaky(system, contents, usage):
+        calls.append(1)
+        yield '#meta {"e":"smile","r":["K1"],"o":false,"s":""}\n標準は'
+        if len(calls) == 1:
+            raise RuntimeError("503")
+        yield "10分だ。"
+
+    service_for("udondo").llm.stream = flaky
+    events = parse_sse(ask(client, start(client)["session_id"], "麺は何分？").text)
+    assert [n for n, _ in events] == ["meta", "delta", "reset", "meta", "delta", "delta", "done"]
+    assert service_for("udondo").store.turns[-1]["bot_text"] == "標準は10分だ。"

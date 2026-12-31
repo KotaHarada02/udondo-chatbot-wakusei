@@ -79,3 +79,17 @@ async def test_store_falls_back_to_memory():
     assert [await store.hit("t", "k"), await store.hit("t", "k")] == [1, 2]
     # 失敗したあとは、しばらく DB を呼ばない
     assert Down.calls == 1 and store.degraded
+
+
+async def test_model_that_breaks_midway_rests():
+    class Broken(Model):
+        async def stream(self, system, contents, usage):
+            self.calls += 1
+            yield "a"
+            raise RuntimeError("503")
+
+    a, b = Broken("a"), Model("b")
+    llm = HedgedLLM([Candidate(a, 1), Candidate(b, 1)])
+    with pytest.raises(RuntimeError):
+        [x async for x in llm.stream("", [], Usage(model=""))]
+    assert "".join([x async for x in llm.stream("", [], Usage(model=""))]) == "b!" and a.calls == 1

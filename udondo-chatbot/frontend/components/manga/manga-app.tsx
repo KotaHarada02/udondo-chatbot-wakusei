@@ -126,6 +126,9 @@ export function MangaApp() {
           patchBot(botId, (m) => ({ ...m, emotion: ev.data.emotion, ook: ev.data.out_of_knowledge, attachments: ev.data.attachments, turnId: ev.data.turn_id }))
         } else if (ev.name === "delta") {
           patchBot(botId, (m) => ({ ...m, text: m.text + ev.data.text }))
+        } else if (ev.name === "reset") {
+          // 答えの途中で切れたので、サーバーが最初から答え直す
+          patchBot(botId, (m) => ({ ...m, text: "", attachments: [], ook: false }))
         } else if (ev.name === "safety") {
           patchBot(botId, (m) => ({ ...m, safety: ev.data, text: "" }))
         } else if (ev.name === "done") {
