@@ -58,7 +58,7 @@ cd backend
 
 ## 無料枠の注意
 
-Gemini API の無料枠では、送った内容が Google の製品改善に使われ、人が読むこともある。画面の下の注意書きで客に伝えている。これを避けたいときは、請求を有効にした鍵に替え、`tenant.yaml` の `llm.billing` を `paid` にする。`paid` では `limits.daily_cost_jpy` が1日の費用の上限として働く。
+Gemini API の無料枠では、送った内容が Google の製品改善に使われ、人が読むこともある。客の画面には、このことを書いていない。これを避けたいときは、請求を有効にした鍵に替え、`tenant.yaml` の `llm.billing` を `paid` にする。`paid` では `limits.daily_cost_jpy` が1日の費用の上限として働く。
 
 ## 手元で動かす
 

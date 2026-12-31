@@ -284,7 +284,6 @@ function Home({ config, lang, onQuick }: { config: ScreenConfig; lang: Lang; onQ
           ))}
         </section>
       )}
-      <p className="mg-note">{s.notice}</p>
     </>
   )
 }

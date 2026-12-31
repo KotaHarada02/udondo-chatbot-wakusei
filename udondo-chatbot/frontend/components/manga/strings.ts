@@ -20,7 +20,6 @@ type Strings = {
   lineHelp: string
   lineNote: string
   remaining: (n: number) => string
-  notice: string
   retry: string
   close: string
   textSize: string
@@ -41,7 +40,6 @@ const ja: Strings = {
   lineHelp: "公式 LINE のヘルプを開く",
   lineNote: "店からの返事には時間がかかることがあります",
   remaining: (n) => `この会話で質問できるのは、あと${n}回です`,
-  notice: "答えているのは AI で、間違えることがあります。質問は案内の改善のため保存し、AI を提供する Google のサービス改善にも使われます。名前や電話番号は入力しないでください。",
   retry: "もう一度つなぐ",
   close: "閉じる",
   textSize: "文字の大きさを変える",
@@ -65,7 +63,6 @@ const en: Strings = {
   lineHelp: "Open official LINE help",
   lineNote: "Replies from the shop may take time",
   remaining: (n) => `${n} questions left in this chat`,
-  notice: "An AI is answering and may make mistakes. Questions are stored to improve this guide and are also used by Google, the AI provider, to improve its services. Please do not enter your name or phone number.",
   retry: "Reconnect",
   close: "Close",
   textSize: "Change text size",
@@ -90,7 +87,6 @@ const zhHans: Strings = {
   lineHelp: "打开官方 LINE 帮助",
   lineNote: "店铺回复可能需要一些时间",
   remaining: (n) => `本次对话还可以提问 ${n} 次`,
-  notice: "回答的是 AI，可能会出错。提问内容会被保存以改进服务，也会被 AI 提供方 Google 用于改进其服务。请不要输入姓名或电话号码。",
   retry: "重新连接",
   close: "关闭",
   quickTitle: "常见问题",
@@ -112,7 +108,6 @@ const zhHant: Strings = {
   lineHelp: "開啟官方 LINE 說明",
   lineNote: "店鋪回覆可能需要一些時間",
   remaining: (n) => `本次對話還可以提問 ${n} 次`,
-  notice: "回答的是 AI，可能會出錯。提問內容會被保存以改進服務，也會被 AI 提供方 Google 用於改進其服務。請不要輸入姓名或電話號碼。",
   retry: "重新連線",
   close: "關閉",
   quickTitle: "常見問題",
@@ -134,7 +129,6 @@ const ko: Strings = {
   lineHelp: "공식 LINE 도움말 열기",
   lineNote: "가게의 답장은 시간이 걸릴 수 있습니다",
   remaining: (n) => `이 대화에서 ${n}번 더 질문할 수 있습니다`,
-  notice: "AI가 답하며 틀릴 수 있습니다. 질문은 안내 개선을 위해 저장되고, AI 제공사인 Google의 서비스 개선에도 사용됩니다. 이름이나 전화번호는 입력하지 마세요.",
   retry: "다시 연결",
   close: "닫기",
   quickTitle: "자주 묻는 질문",
