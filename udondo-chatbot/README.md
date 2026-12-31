@@ -33,6 +33,8 @@ cd backend
 | モデル | 最初の文字まで | 無料枠 |
 |---|---|---|
 | `gemini-3.5-flash-lite` | 0.6秒から6秒 | 1分15回ほど。1日の上限は AI Studio で確かめる |
+| `gemini-3.1-flash-lite` | 0.8秒から1.2秒 | 1日の上限は AI Studio で確かめる |
+| `gemini-3-flash-preview` | 1.3秒から2.9秒 | 1日の上限は AI Studio で確かめる |
 | `gemini-4-helium` | 1秒から41秒 | 1日20回 |
 | `gemini-4-hydrogen` | 60秒待っても返らない | 計測できず |
 | `gemini-3.8-flash` | 4秒。混雑の 503 が多い | 計測できず |

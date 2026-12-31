@@ -45,11 +45,38 @@ async def test_first_model_can_still_win_after_second_starts():
     assert text == "a!"
 
 
-async def test_failed_model_rests_and_next_answers_at_once():
-    a = Model("a", error=RuntimeError("503"))
+class QuotaError(Exception):
+    code = 429
+
+
+@pytest.mark.parametrize("error", [RuntimeError("503"), QuotaError()])
+async def test_failed_model_rests_and_next_answers_at_once(error):
+    a = Model("a", error=error)
     llm, text, _ = await run(a, Model("b"), hedge=10)
     assert text == "b!"
     assert "".join([x async for x in llm.stream("", [], Usage(model=""))]) == "b!" and a.calls == 1
+
+
+async def test_busy_model_is_tried_again_when_others_are_out_of_quota():
+    class BusyOnce(Model):
+        async def stream(self, system, contents, usage):
+            self.calls += 1
+            if self.calls == 1:
+                raise RuntimeError("503")
+            yield self.model
+
+    a, b = BusyOnce("a"), Model("b", error=QuotaError())
+    _, text, _ = await run(a, b, hedge=10)
+    assert text == "a" and a.calls == 2
+
+
+async def test_model_over_quota_is_not_called_until_reset():
+    a = Model("a", error=QuotaError())
+    llm = HedgedLLM([Candidate(a, 1)])
+    for _ in range(2):
+        with pytest.raises(LLMUnavailable):
+            [x async for x in llm.stream("", [], Usage(model=""))]
+    assert a.calls == 1
 
 
 async def test_all_models_fail():

@@ -93,7 +93,7 @@ def pause_seconds(error: BaseException) -> float:
             return (midnight - now).total_seconds()
         m = re.search(r"retryDelay\W+(\d+)", text)
         return float(m.group(1)) + 1 if m else 60.0
-    return 30.0
+    return 10.0
 
 
 def _violated_quota(error: BaseException) -> str:
@@ -106,6 +106,8 @@ class Candidate:
     # この秒数のうちに最初の文字が来なければ、次のモデルも走らせる
     hedge_seconds: float
     blocked_until: float = field(default=0.0)
+    # 休ませた理由が上限への到達かどうか。混雑による失敗なら、ほかに手がないときに再び試す
+    over_quota: bool = field(default=False)
 
 
 class HedgedLLM:
@@ -119,8 +121,10 @@ class HedgedLLM:
         self.model = candidates[0].llm.model
 
     async def stream(self, system: str, contents: list[dict[str, Any]], usage: Usage) -> AsyncIterator[str]:
-        ready = [c for c in self.candidates if c.blocked_until <= time.monotonic()]
-        waiting = list(ready)
+        usable = [c for c in self.candidates if c.blocked_until <= time.monotonic() or not c.over_quota]
+        # 休んでいるモデルは後ろに回す
+        waiting = sorted(usable, key=lambda c: c.blocked_until > time.monotonic())
+        retried: set[str] = set()
         running: dict[asyncio.Task, tuple[Candidate, AsyncIterator[str], Usage]] = {}
         winner = None
         try:
@@ -145,6 +149,10 @@ class HedgedLLM:
                             winner = (task.result(), c, agen, u)
                         elif err is not None:
                             self._pause(c, err)
+                            # 混雑の 503 はすぐ直ることが多いので、ほかを試したあとに1回だけ再挑戦する
+                            if not c.over_quota and c.llm.model not in retried:
+                                retried.add(c.llm.model)
+                                waiting.append(c)
                     if winner is None and waiting:
                         break
             if winner is None:
@@ -171,6 +179,7 @@ class HedgedLLM:
             return
         seconds = pause_seconds(err)
         c.blocked_until = time.monotonic() + seconds
+        c.over_quota = getattr(err, "code", None) == 429
         log.warning("%s を %.0f 秒休ませる: %s %s %s", c.llm.model, seconds, type(err).__name__,
                     getattr(err, "code", ""), _violated_quota(err))
 

@@ -28,8 +28,8 @@ log = logging.getLogger(__name__)
 PRICES_USD_PER_1M = {
     "gemini-3.5-flash-lite": {"input": 0.30, "cached": 0.03, "output": 2.50},
     "gemini-4-helium": {"input": 1.50, "cached": 0.075, "output": 7.50},
-    # 2027-01-01 からの単価
-    "gemini-3.8-flash": {"input": 1.50, "cached": 0.15, "output": 7.50},
+    "gemini-3.1-flash-lite": {"input": 0.25, "cached": 0.025, "output": 1.50},
+    "gemini-3-flash-preview": {"input": 0.50, "cached": 0.05, "output": 3.00},
     "fake": {"input": 0.0, "cached": 0.0, "output": 0.0},
 }
 
