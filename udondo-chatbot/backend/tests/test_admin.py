@@ -3,7 +3,7 @@ import uuid
 import pytest
 
 from src.bot import api
-from src.bot.knowledge import load_bundled, merge_answers
+from src.bot.knowledge import KnowledgeCache, load_bundled, merge_answers
 from src.bot.store import MemoryStore, ResilientStore
 from tests.test_api import ask, parse_sse, start
 
@@ -204,6 +204,25 @@ def test_last_answers_survive_a_db_outage():
     assert "x" in load().by_id
     primary.broken = True
     assert "x" in load().by_id
+
+
+def test_clear_during_load_does_not_return_none():
+    cache = KnowledgeCache(lambda: (cache.clear(), load_bundled("udondo"))[1])
+    real_clear = cache.clear
+
+    class Clock:
+        """読み込んだ直後、返す前に、別のスレッドが clear した状況を作る。"""
+        @staticmethod
+        def monotonic():
+            real_clear()
+            return 0.0
+
+    import src.bot.knowledge as k
+    original, k.time = k.time, Clock
+    try:
+        assert cache.get() is not None
+    finally:
+        k.time = original
 
 
 def test_merge_keeps_buttons_and_changes_version():

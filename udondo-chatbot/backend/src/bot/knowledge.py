@@ -175,10 +175,12 @@ class KnowledgeCache:
         self._at = 0.0
 
     def get(self) -> KnowledgeBase:
-        if self._value is None or time.monotonic() - self._at > self._ttl:
-            self._value = self._loader()
+        # 別のスレッドが途中で clear しても None を返さないよう、手元の変数で受ける
+        value = self._value
+        if value is None or time.monotonic() - self._at > self._ttl:
+            value = self._value = self._loader()
             self._at = time.monotonic()
-        return self._value
+        return value
 
     def clear(self) -> None:
         self._value = None
