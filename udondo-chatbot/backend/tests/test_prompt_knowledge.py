@@ -79,7 +79,7 @@ def test_tenant_link_knowledge_is_added():
 
 def test_bundled_knowledge_skips_inactive_rows():
     kb = load_bundled("udondo")
-    assert len(kb.items) == 43
+    assert len(kb.items) == 44
     assert not any(k.question == "うどんの茹で時間はどのくらいですか？" for k in kb.items)
     assert "動画あり" in kb.prompt_block() and "youtu.be" not in kb.prompt_block()
 
