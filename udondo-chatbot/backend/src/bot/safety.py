@@ -36,16 +36,20 @@ class SafetyRouter:
         return SafetyAnswer(template_id, pick(t["title"]), pick(t["text"]), pick(self.note))
 
 
-PHONE = re.compile(r"(?<!\d)0\d{1,4}[-\s]?\d{1,4}[-\s]?\d{3,4}(?!\d)")
-EMAIL = re.compile(r"[\w.+-]+@[\w-]+\.[\w.-]+")
-CARD = re.compile(r"(?<!\d)(?:\d[\s-]?){13,16}(?!\d)")
-CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
+_D = r"[0-9０-９]"
+_SEP = r"[-\s\u3000ー−－‐]"
+INTL_PHONE = re.compile(rf"(?<!\d)(?:\+|＋){_D}{{1,3}}{_SEP}?{_D}{{1,4}}{_SEP}?{_D}{{1,4}}{_SEP}?{_D}{{3,4}}(?!{_D})")
+PHONE = re.compile(rf"(?<!{_D})[0０]{_D}{{1,4}}{_SEP}?{_D}{{1,4}}{_SEP}?{_D}{{3,4}}(?!{_D})")
+EMAIL = re.compile(r"[\w.+-]+[@＠][\w-]+[.．][\w.．-]+")
+CARD = re.compile(rf"(?<!{_D}){_D}(?:{_SEP}?{_D}){{12,18}}(?!{_D})")
+CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]")
 
 
 def mask_pii(text: str) -> str:
     """電話番号、メールアドレス、カード番号を伏せ字にする。注文番号のような短い数字は残す。"""
     text = EMAIL.sub("[メール]", text)
     text = CARD.sub("[番号]", text)
+    text = INTL_PHONE.sub("[電話番号]", text)
     text = PHONE.sub("[電話番号]", text)
     return text
 

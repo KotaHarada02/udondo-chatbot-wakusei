@@ -24,6 +24,7 @@
 
 - 「届いた質問」には、ウドンドが答えられなかった質問と、客が「まだ困っている」を押した質問が並ぶ。同じ質問は1つにまとまる。答えを書くか、見送る
 - 「返事を試す」を押すと、保存する前にウドンドの返事を確かめられる
+- 返事に「漫画」や「LINE」と出ると、それを開くボタンが付く。語とリンク先は `tenant.yaml` の `link_knowledge` で決める
 - 「ウドンドの知識」では、足した答えと元からある知識を探して直せる。元からある知識は、いつでも直す前の文に戻せる
 
 書いた答えは Supabase の `knowledge_base` に、`metadata.source` が `admin` の行として入る。ボットは1分ごとに読み直し、`knowledge.csv` に重ねて使う。ほかの行は前の版の残りで、読まない。Supabase が止まると、サーバーが入れ替わったあとは `knowledge.csv` だけで答える。
@@ -84,7 +85,7 @@ http://localhost:3000 を開く。画面の `/api/v1` への通信は手元の F
 
 Supabase は会話と未回答の質問の記録と、管理画面で書いた答えに使う。つながらないときはメモリに切り替えて会話を続け、その間の記録は残らない。無料のプロジェクトは7日ほど使われないと止まる。`frontend/vercel.json` の `crons` が毎日4時台に `/api/v1/t/udondo/health` を呼び、DB を読んで止まりにくくしている。止まったかどうかは、同じ URL の `store` が `db` かどうかで確かめる。
 
-1. Supabase の SQL エディタで `supabase/migrations/001_bot_tables.sql` と `003_protect_knowledge_base.sql` を流す
+1. Supabase の SQL エディタで `supabase/migrations/001_bot_tables.sql`、`003_protect_knowledge_base.sql`、`004_security_hardening.sql` を流す
 2. `.env.local` と Vercel の環境変数に `NEXT_PUBLIC_SUPABASE_URL` とサービスロールの鍵 `SUPABASE_SERVICE_ROLE_KEY` を入れる
 
 サービスロールの鍵はサーバーだけが使う。画面のコードには渡さない。

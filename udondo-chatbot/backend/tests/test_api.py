@@ -206,7 +206,7 @@ def test_knowledge_is_read_out_when_every_model_fails(client):
 
 
 def test_health(client):
-    assert client.get("/api/v1/t/udondo/health").json() == {"llm": "fake", "knowledge": 45, "store": "memory"}
+    assert client.get("/api/v1/t/udondo/health").json() == {"llm": "fake", "knowledge": 46, "store": "memory"}
 
 
 def test_answer_cut_off_midway_is_restarted(client):

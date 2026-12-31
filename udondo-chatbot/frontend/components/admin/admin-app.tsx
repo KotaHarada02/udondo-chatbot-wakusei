@@ -158,7 +158,8 @@ export function AdminApp() {
           )}
           <ul className="ad-list">
             {groups?.map((g) => {
-              const sources = filter === "open" ? g.sources.map((id) => byId.get(id)).filter((i): i is Item => !!i).slice(0, 2) : []
+              // もとの答えを直すのは、答えたのに役に立たなかったとき。答えられなかった質問には、新しい答えが要る
+              const sources = filter === "open" && g.reasons.includes("not_resolved") ? g.sources.map((id) => byId.get(id)).filter((i): i is Item => !!i).slice(0, 2) : []
               return (
               <li key={g.key} className="ad-card">
                 <p className="ad-question">{g.question}</p>
@@ -200,7 +201,7 @@ function Shell({ children, onLogout }: { children: React.ReactNode; onLogout?: (
     <div className="ad-root">
       <header className="ad-header">
         <h1>答えの管理</h1>
-        <a href="/" target="_blank" rel="noopener">チャットを開く</a>
+        <a href="/" target="_blank" rel="noopener noreferrer">チャットを開く</a>
         {onLogout && <button type="button" onClick={onLogout}>ログアウト</button>}
       </header>
       <main className="ad-page">{children}</main>
@@ -291,6 +292,8 @@ function Editor({ draft: initial, group, item, others, onClose, onSaved, onToggl
   const draft: Draft = { ...initial, question: question.trim(), answer: answer.trim() }
   const dirty = question !== initial.question || answer !== initial.answer
   const ready = !!draft.question && !!draft.answer
+  // 文を変えずに保存すると、答えられないままの質問が「答えた」に移ってしまう
+  const unchanged = !!item && !dirty
   const ask = group?.question ?? draft.question
 
   useEffect(() => {
@@ -332,7 +335,7 @@ function Editor({ draft: initial, group, item, others, onClose, onSaved, onToggl
       <textarea id="ad-q" rows={2} maxLength={200} value={question} onChange={(e) => setQuestion(e.target.value)} required />
 
       <label htmlFor="ad-a">答え</label>
-      <p className="ad-hint" id="ad-a-hint">ふつうの説明文で書いてください。ウドンドが自分の口調に直し、外国語の質問にはその言語で答えます。</p>
+      <p className="ad-hint" id="ad-a-hint">ふつうの説明文で書いてください。ウドンドが自分の口調に直し、外国語の質問にはその言語で答えます。「漫画」や「LINE」と書くと、それを開くボタンが返事に付きます。</p>
       <textarea id="ad-a" rows={6} maxLength={600} aria-describedby="ad-a-hint" value={answer} onChange={(e) => setAnswer(e.target.value)} required autoFocus={!item} />
 
       {others.length > 0 && !(item && !group) && (
@@ -358,10 +361,11 @@ function Editor({ draft: initial, group, item, others, onClose, onSaved, onToggl
         </section>
       )}
       {error && <p className="ad-error" role="alert">{error}</p>}
+      {unchanged && <p className="ad-hint">文を変えると保存できます。{group && "いまの答えのままでよければ、戻って「見送る」を押してください。"}</p>}
 
       <div className="ad-submit">
         <button type="button" className="ad-btn" disabled={!ready || busy !== null} onClick={() => void tryIt()}>{busy === "try" ? "考えています" : "返事を試す"}</button>
-        <button type="submit" className="ad-btn ad-main" disabled={!ready || busy !== null}>{busy === "save" ? "保存しています" : "保存して反映"}</button>
+        <button type="submit" className="ad-btn ad-main" disabled={!ready || unchanged || busy !== null}>{busy === "save" ? "保存しています" : "保存して反映"}</button>
       </div>
 
       {item?.kind === "added" && (item.active

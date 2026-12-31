@@ -5,10 +5,12 @@ import asyncio
 import hashlib
 import hmac
 import logging
+import os
 import time
 import unicodedata
 import uuid
 from typing import Any, Awaitable, Literal, TypeVar
+from urllib.parse import urlparse
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import Response
@@ -85,7 +87,14 @@ def _matches(tenant_id: str, password: str) -> bool:
     if expected := get_settings().admin_password.strip():
         return hmac.compare_digest(password.strip().encode(), expected.encode())
     stored = _stored_hash(tenant_id)
-    return hmac.compare_digest(hash_password(password, bytes.fromhex(stored.partition("$")[0])), stored)
+    salt_hex, sep, _ = stored.partition("$")
+    if not sep:
+        return False
+    try:
+        salt = bytes.fromhex(salt_hex)
+    except ValueError:
+        return False
+    return hmac.compare_digest(hash_password(password, salt), stored)
 
 
 def _sign(tenant_id: str, expires: int) -> str:
@@ -100,7 +109,26 @@ def _enabled(tenant_id: str) -> bool:
     return len(password) >= MIN_PASSWORD if password else bool(_stored_hash(tenant_id))
 
 
+def _check_same_origin(request: Request) -> None:
+    if sec_fetch := request.headers.get("sec-fetch-site"):
+        if sec_fetch.strip().lower() not in ("same-origin", "none"):
+            raise fail(403, "forbidden", "不正な送信元です")
+    if origin := request.headers.get("origin"):
+        origin_s = origin.strip()
+        parsed = urlparse(origin_s)
+        expected = (request.headers.get("x-forwarded-host") or request.headers.get("host") or request.url.netloc).split(",")[0].strip().lower()
+        if (
+            origin_s.lower() == "null"
+            or parsed.scheme not in ("http", "https")
+            or not parsed.netloc
+            or parsed.netloc.lower() != expected
+        ):
+            raise fail(403, "forbidden", "不正な送信元です")
+
+
 def require_admin(tenant_id: str, request: Request) -> DialogueService:
+    if request.method not in ("GET", "HEAD", "OPTIONS"):
+        _check_same_origin(request)
     svc = service_for(tenant_id)
     expires, _, sig = request.cookies.get(COOKIE, "").partition(".")
     valid = _enabled(tenant_id) and expires.isascii() and expires.isdigit() and int(expires) > time.time() \
@@ -110,7 +138,7 @@ def require_admin(tenant_id: str, request: Request) -> DialogueService:
     return svc
 
 
-@router.post("/login", status_code=204)
+@router.post("/login", status_code=204, dependencies=[Depends(_check_same_origin)])
 async def login(tenant_id: str, body: LoginRequest, request: Request):
     svc = service_for(tenant_id)
     if not _enabled(tenant_id):
@@ -130,15 +158,20 @@ async def login(tenant_id: str, body: LoginRequest, request: Request):
     return res
 
 
-@router.post("/logout", status_code=204)
-async def logout(tenant_id: str):
+@router.post("/logout", status_code=204, dependencies=[Depends(_check_same_origin)])
+async def logout(tenant_id: str, request: Request):
     res = Response(status_code=204)
-    res.delete_cookie(COOKIE, path=f"/api/v1/t/{tenant_id}/admin")
+    res.delete_cookie(COOKIE, path=f"/api/v1/t/{tenant_id}/admin", httponly=True,
+                      secure=_is_https(request), samesite="strict")
     return res
 
 
 def _is_https(request: Request) -> bool:
-    return request.headers.get("x-forwarded-proto", request.url.scheme) == "https"
+    return (
+        bool(os.environ.get("VERCEL"))
+        or request.url.scheme == "https"
+        or request.headers.get("x-forwarded-proto", "").split(",")[0].strip().lower() == "https"
+    )
 
 
 # --- 保存先 ---
@@ -204,7 +237,7 @@ async def _set_status(svc: DialogueService, keys: set[str], before: list[str], a
     return len(ids)
 
 
-@router.post("/inbox/{key}/status")
+@router.post("/inbox/{key}/status", dependencies=[Depends(_check_same_origin)])
 async def set_status(key: str, body: StatusRequest, svc: DialogueService = Depends(require_admin)):
     before = ["open"] if body.status == "dismissed" else ["dismissed", "answered"]
     return {"changed": await _set_status(svc, {key}, before, body.status)}
@@ -238,7 +271,7 @@ def _edit_id(tenant_id: str, target: str) -> str:
     return str(uuid.uuid5(uuid.NAMESPACE_URL, f"{tenant_id}/{target}"))
 
 
-@router.post("/knowledge")
+@router.post("/knowledge", dependencies=[Depends(_check_same_origin)])
 async def save(body: AnswerRequest, svc: DialogueService = Depends(require_admin)):
     tenant = svc.tenant.id
     question, answer = " ".join(_clean(body.question).split()), _clean(body.answer)
@@ -257,7 +290,7 @@ async def save(body: AnswerRequest, svc: DialogueService = Depends(require_admin
     return {"id": row_id, "closed": closed}
 
 
-@router.post("/knowledge/{item_id}/active")
+@router.post("/knowledge/{item_id}/active", dependencies=[Depends(_check_same_origin)])
 async def set_active(item_id: str, body: ActiveRequest, svc: DialogueService = Depends(require_admin)):
     """足した答えを止める、また使う。元からある知識の ID なら、直した文をやめて元の文に戻す。"""
     rows = {r["id"]: r for r in await _answers(svc)}
@@ -269,7 +302,7 @@ async def set_active(item_id: str, body: ActiveRequest, svc: DialogueService = D
     return {"id": item_id, "active": body.active}
 
 
-@router.post("/preview")
+@router.post("/preview", dependencies=[Depends(_check_same_origin)])
 async def preview(body: PreviewRequest, svc: DialogueService = Depends(require_admin)):
     """保存する前に、ウドンドがどう答えるかを試す。"""
     tenant = svc.tenant.id

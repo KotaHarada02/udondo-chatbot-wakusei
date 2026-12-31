@@ -89,6 +89,8 @@ class MemoryStore:
         return self.costs[(tenant_id, day)]["jpy"]
 
     async def add_unanswered(self, row):
+        if any(r["id"] == row["id"] for r in self.unanswered):
+            return
         self.unanswered.append({"status": "open"} | row)
         del self.unanswered[:-self.MAX_ROWS]
 
@@ -130,7 +132,8 @@ class SupabaseStore:
         return await asyncio.to_thread(fn)
 
     async def create_session(self, row):
-        await self._run(lambda: self._db.table("bot_sessions").insert(_jsonable(row)).execute())
+        await self._run(lambda: self._db.table("bot_sessions")
+                        .upsert(_jsonable(row), on_conflict="id", ignore_duplicates=True).execute())
 
     async def get_session(self, tenant_id, session_id):
         res = await self._run(lambda: self._db.table("bot_sessions").select("*")
@@ -167,7 +170,8 @@ class SupabaseStore:
         return float(res.data[0]["cost_jpy"]) if res.data else 0.0
 
     async def add_unanswered(self, row):
-        await self._run(lambda: self._db.table("bot_unanswered").insert(_jsonable(row)).execute())
+        await self._run(lambda: self._db.table("bot_unanswered")
+                        .upsert(_jsonable(row), on_conflict="id", ignore_duplicates=True).execute())
 
     async def hit(self, tenant_id, key):
         res = await self._run(lambda: self._db.rpc("bot_hit", {"p_tenant_id": tenant_id, "p_key": key}).execute())
@@ -198,8 +202,10 @@ class SupabaseStore:
         if is_new:
             await self._run(lambda: table.insert(_jsonable(row)).execute())
         else:
-            await self._run(lambda: table.update(_jsonable(row)).eq("id", row["id"])
-                            .eq("metadata->>source", ANSWER_SOURCE).execute())
+            q = table.update(_jsonable(row)).eq("id", row["id"]).eq("metadata->>source", ANSWER_SOURCE)
+            if tenant_id := (row.get("metadata") or {}).get("tenant_id"):
+                q = q.eq("metadata->>tenant_id", tenant_id)
+            await self._run(lambda: q.execute())
 
     def fetch_answers(self, tenant_id):
         res = (self._db.table("knowledge_base").select("id,title,content,is_active,metadata,created_at,updated_at")

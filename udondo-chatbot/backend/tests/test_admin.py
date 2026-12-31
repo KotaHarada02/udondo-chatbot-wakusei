@@ -154,6 +154,13 @@ def test_stop_and_reuse_an_added_answer(admin):
     assert "右の建物" in say(admin, "トイレはどこ？")[1]
 
 
+def test_answer_that_mentions_the_manga_gets_a_button(admin):
+    write(admin, "なんで尊敬してるの？", "故郷の麺だからです。くわしくは漫画を読んでください。")
+    events = parse_sse(ask(admin, start(admin)["session_id"], "なんで尊敬してるの？").text)
+    labels = [a["label"] for _, d in events for a in d.get("attachments", [])]
+    assert labels == ["manga"]
+
+
 def test_rejects_bad_input(admin):
     assert write(admin, " ", "A").status_code == 400
     assert write(admin, "Q", "あ" * 601).status_code == 422
