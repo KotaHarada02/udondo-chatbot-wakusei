@@ -7,6 +7,12 @@
       "maxDuration": 60
     }
   },
+  "crons": [
+    {
+      "path": "/api/v1/t/udondo/health",
+      "schedule": "17 19 * * *"
+    }
+  ],
   "rewrites": [
     {
       "source": "/api/v1/:path*",

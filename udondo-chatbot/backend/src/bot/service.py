@@ -13,8 +13,8 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, AsyncIterator
 
 from .config import Tenant
-from .knowledge import KnowledgeCache
-from .llm import LLMProvider, Usage
+from .knowledge import KnowledgeBase, KnowledgeCache
+from .llm import FakeLLM, LLMProvider, Usage
 from .meta import Meta, MetaSplitter
 from .prompt import answer_language, build_contents, build_system_prompt, looks_leaked
 from .safety import SafetyRouter, clean_input, mask_pii
@@ -84,7 +84,7 @@ class DialogueService:
         # 無料枠では実際の請求がないので、費用の上限で会話を止めない
         self.paid = tenant.config["llm"].get("billing", "paid") == "paid"
         self._answers: dict[tuple[str, str, str], CachedAnswer] = {}
-        self._quick = {_normalize(q) for qs in tenant.copy.get("quick_questions", {}).values() for q in qs}
+        self._quick = {normalize_question(q) for qs in tenant.copy.get("quick_questions", {}).values() for q in qs}
 
     def ip_hash(self, ip: str) -> str:
         return hashlib.sha256((self.salt + ip).encode()).hexdigest()[:24]
@@ -141,9 +141,10 @@ class DialogueService:
             raise GuardError(400, "invalid_input", "質問が空です")
         if len(message) > self.tenant.limits["question_chars"]:
             raise GuardError(400, "invalid_input", "質問が長すぎます")
-        # 3つの確認を同時に行い、DB の往復を1回分の待ち時間にする
-        _, session, _ = await _all_or_first_error(
-            self._rate_limit(ip), self._load_session(session_id, ip), self._check_daily_cap())
+        # 確認と知識の読み込みを同時に行い、DB の往復を1回分の待ち時間にする
+        _, session, _, _ = await _all_or_first_error(
+            self._rate_limit(ip), self._load_session(session_id, ip), self._check_daily_cap(),
+            asyncio.to_thread(self.knowledge.get))
         return session
 
     async def _check_daily_cap(self) -> None:
@@ -183,7 +184,7 @@ class DialogueService:
                    if answer_language(t["user_text_masked"], ui_lang) == lang]
 
         # 前のやり取りに左右されない質問は、同じ答えを使い回して無料枠の回数を節約する
-        cache_key = (kb.version, lang, _normalize(text)) if not history or _normalize(text) in self._quick else None
+        cache_key = (kb.version, lang, normalize_question(text)) if not history or normalize_question(text) in self._quick else None
         if cached := self._cached(cache_key):
             yield self._meta_event(turn_id, lang, cached.meta, kb)
             yield Event("delta", {"text": cached.text})
@@ -273,6 +274,31 @@ class DialogueService:
                                              "created_at": now()})
         yield self._done_event(turn_id, remaining, cost, kb, row)
 
+    async def preview(self, kb: KnowledgeBase, question: str) -> dict[str, Any]:
+        """渡された知識で答えたらどうなるかを試す。会話としては記録しない。"""
+        text = clean_input(question, self.tenant.limits["question_chars"])
+        lang = answer_language(text, "ja")
+        if kind := self.safety.detect(text):
+            return {"text": self.safety.answer(kind, lang).text, "out_of_knowledge": False}
+        system, contents = build_system_prompt(self.tenant, kb), build_contents([], lang, text)
+        for attempt in range(2):
+            splitter, usage, body = MetaSplitter(), Usage(model=getattr(self.llm, "model", self.llm.name)), ""
+            try:
+                async for piece in self._generate(system, contents, usage, kb):
+                    body += splitter.feed(piece)
+                body += splitter.finish()
+                break
+            except Exception as e:  # noqa: BLE001
+                log.error("試しの答えに失敗: %s %s", type(e).__name__, e)
+                # 途中で切れることがあるので、1回だけ最初から答え直す
+                if attempt:
+                    raise GuardError(503, "llm_error", "AI が混み合っています。少し待ってから、もう一度試してください") from e
+        await self.store.add_daily_cost(self.tenant.id, today(), cost_usd(usage) * self.usd_jpy, 0, 0)
+        meta = splitter.meta
+        if meta and meta.safety:
+            return {"text": self.safety.answer(meta.safety, lang).text, "out_of_knowledge": False}
+        return {"text": body.strip(), "out_of_knowledge": bool(meta and meta.out_of_knowledge)}
+
     def _cached(self, key: tuple[str, str, str] | None) -> CachedAnswer | None:
         hit = self._answers.get(key) if key else None
         return hit if hit and time.monotonic() - hit.at < self.CACHE_SECONDS else None
@@ -301,9 +327,12 @@ class DialogueService:
                 out += [a for a in k.attachments() if a["url"] not in sent]
         return list({a["url"]: a for a in out}.values())
 
-    async def _generate(self, system: str, contents: list[dict[str, Any]], usage: Usage) -> AsyncIterator[str]:
+    async def _generate(self, system: str, contents: list[dict[str, Any]], usage: Usage,
+                        kb: KnowledgeBase | None = None) -> AsyncIterator[str]:
         """全体の制限時間を守る。モデルの切り替えは LLM の側が行う。"""
-        agen = self.llm.stream(system, contents, usage).__aiter__()
+        # 偽の LLM はプロンプトを読まないので、試すときは知識を直に渡す
+        llm = FakeLLM(lambda: kb) if kb and isinstance(self.llm, FakeLLM) else self.llm
+        agen = llm.stream(system, contents, usage).__aiter__()
         deadline = time.monotonic() + self.llm_timeout
         try:
             while True:
@@ -361,7 +390,7 @@ async def _all_or_first_error(*aws):
     return results
 
 
-def _normalize(text: str) -> str:
+def normalize_question(text: str) -> str:
     return re.sub(r"[\s?？!！。、.,]+", "", text).lower()
 
 
