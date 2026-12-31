@@ -85,6 +85,13 @@ def load_bundled(tenant_id: str) -> KnowledgeBase:
     return KnowledgeBase(items, version=version[:19])
 
 
+def _mentioned_link(base: KnowledgeBase, answer: str) -> str | None:
+    """店が書いた答えに「漫画」や「LINE」とあれば、そのリンクを返す。返事の言い回しに関係なくボタンを付けるため。"""
+    text = answer.lower()
+    found = [(text.index(w.lower()), k.link_url) for k in base.items for w in k.mention_keywords if w.lower() in text]
+    return min(found)[1] if found else None
+
+
 def merge_answers(base: KnowledgeBase, rows: list[dict[str, Any]]) -> KnowledgeBase:
     """管理画面で書いた答えを、リポジトリの知識に重ねる。replaces がある行は、その ID の知識の文を差し替える。"""
     rows = [r for r in rows if r["is_active"]]
@@ -95,9 +102,12 @@ def merge_answers(base: KnowledgeBase, rows: list[dict[str, Any]]) -> KnowledgeB
         target = (r.get("metadata") or {}).get("replaces")
         if target in items:
             # 動画やリンクのボタンは元の知識のものを残す
-            items[target] = replace(items[target], question=r["title"], answer=r["content"])
+            old = items[target]
+            items[target] = replace(old, question=r["title"], answer=r["content"],
+                                    link_url=old.link_url or _mentioned_link(base, r["content"]))
         elif not target:
-            items[r["id"]] = KnowledgeItem(id=r["id"], question=r["title"], answer=r["content"], category="about")
+            items[r["id"]] = KnowledgeItem(id=r["id"], question=r["title"], answer=r["content"], category="about",
+                                           link_url=_mentioned_link(base, r["content"]))
     # 版が変わると、使い回していた前の答えも使われなくなる
     digest = hashlib.sha256(json.dumps([[r["id"], r["title"], r["content"]] for r in rows]).encode()).hexdigest()[:8]
     return KnowledgeBase(list(items.values()), version=f"{base.version}-{digest}")

@@ -52,6 +52,12 @@ link_knowledge:
     link_url: https://line.me/R/ti/p/@771ypyse
     # 回答の本文にこの語が出たら、参照の番号がなくてもボタンを付ける
     mention_keywords: [LINE, ライン]
+  - id: link-manga
+    category: link
+    question: 漫画「惑星のウドンド」はどこで読める？
+    answer: 公式サイトで読める。この答えの下のボタンから開ける。
+    link_url: https://www.udondo.com/マンガnew
+    mention_keywords: [漫画, マンガ, まんが, manga, 漫畫, 만화]
 
 # 管理画面の仮の合言葉のハッシュ。ADMIN_PASSWORD があれば使わない。scripts/new_admin_password.py で作り直す
 admin:

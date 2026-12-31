@@ -335,7 +335,7 @@ function Editor({ draft: initial, group, item, others, onClose, onSaved, onToggl
       <textarea id="ad-q" rows={2} maxLength={200} value={question} onChange={(e) => setQuestion(e.target.value)} required />
 
       <label htmlFor="ad-a">答え</label>
-      <p className="ad-hint" id="ad-a-hint">ふつうの説明文で書いてください。ウドンドが自分の口調に直し、外国語の質問にはその言語で答えます。</p>
+      <p className="ad-hint" id="ad-a-hint">ふつうの説明文で書いてください。ウドンドが自分の口調に直し、外国語の質問にはその言語で答えます。「漫画」や「LINE」と書くと、それを開くボタンが返事に付きます。</p>
       <textarea id="ad-a" rows={6} maxLength={600} aria-describedby="ad-a-hint" value={answer} onChange={(e) => setAnswer(e.target.value)} required autoFocus={!item} />
 
       {others.length > 0 && !(item && !group) && (
