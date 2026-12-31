@@ -158,7 +158,8 @@ export function AdminApp() {
           )}
           <ul className="ad-list">
             {groups?.map((g) => {
-              const sources = filter === "open" ? g.sources.map((id) => byId.get(id)).filter((i): i is Item => !!i).slice(0, 2) : []
+              // もとの答えを直すのは、答えたのに役に立たなかったとき。答えられなかった質問には、新しい答えが要る
+              const sources = filter === "open" && g.reasons.includes("not_resolved") ? g.sources.map((id) => byId.get(id)).filter((i): i is Item => !!i).slice(0, 2) : []
               return (
               <li key={g.key} className="ad-card">
                 <p className="ad-question">{g.question}</p>
@@ -291,6 +292,8 @@ function Editor({ draft: initial, group, item, others, onClose, onSaved, onToggl
   const draft: Draft = { ...initial, question: question.trim(), answer: answer.trim() }
   const dirty = question !== initial.question || answer !== initial.answer
   const ready = !!draft.question && !!draft.answer
+  // 文を変えずに保存すると、答えられないままの質問が「答えた」に移ってしまう
+  const unchanged = !!item && !dirty
   const ask = group?.question ?? draft.question
 
   useEffect(() => {
@@ -358,10 +361,11 @@ function Editor({ draft: initial, group, item, others, onClose, onSaved, onToggl
         </section>
       )}
       {error && <p className="ad-error" role="alert">{error}</p>}
+      {unchanged && <p className="ad-hint">文を変えると保存できます。{group && "いまの答えのままでよければ、戻って「見送る」を押してください。"}</p>}
 
       <div className="ad-submit">
         <button type="button" className="ad-btn" disabled={!ready || busy !== null} onClick={() => void tryIt()}>{busy === "try" ? "考えています" : "返事を試す"}</button>
-        <button type="submit" className="ad-btn ad-main" disabled={!ready || busy !== null}>{busy === "save" ? "保存しています" : "保存して反映"}</button>
+        <button type="submit" className="ad-btn ad-main" disabled={!ready || unchanged || busy !== null}>{busy === "save" ? "保存しています" : "保存して反映"}</button>
       </div>
 
       {item?.kind === "added" && (item.active
