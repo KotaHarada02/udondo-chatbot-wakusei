@@ -1,7 +1,13 @@
 """店の知識を読み込み、全件をプロンプトに入れる形に整える。"""
 from __future__ import annotations
 
+import csv
+import json
+import math
+import re
 import time
+import unicodedata
+from collections import Counter
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
@@ -68,10 +74,20 @@ def from_supabase_row(row: dict[str, Any]) -> KnowledgeItem:
     )
 
 
-def load_sample(tenant_id: str) -> list[KnowledgeItem]:
-    path = TENANTS_DIR / tenant_id / "knowledge_sample.yaml"
-    rows = yaml.safe_load(path.read_text(encoding="utf-8")) or []
-    return [KnowledgeItem(**r) for r in rows]
+def load_bundled(tenant_id: str) -> KnowledgeBase:
+    """リポジトリの knowledge.csv を読む。外部の DB が止まっていても、いつも同じ知識で答えられる。"""
+    path = TENANTS_DIR / tenant_id / "knowledge.csv"
+    with path.open(encoding="utf-8", newline="") as f:
+        rows = [r for r in csv.DictReader(f) if r["is_active"].lower() == "true"]
+    items = [from_supabase_row(r | {"metadata": json.loads(r["metadata"] or "{}")}) for r in rows]
+    version = max((r["updated_at"] for r in rows), default="0")
+    return KnowledgeBase(items, version=version[:19])
+
+
+def bigrams(text: str) -> Counter[str]:
+    """表記の揺れをならし、2文字ずつに区切る。"""
+    t = re.sub(r"[\W_]+", "", unicodedata.normalize("NFKC", text).lower())
+    return Counter(t[i:i + 2] for i in range(len(t) - 1))
 
 
 @dataclass
@@ -89,6 +105,24 @@ class KnowledgeBase:
         # プロンプトでは長い UUID の代わりに K1、K2 の短い ID を使う
         self.short_ids = {f"K{i + 1}": k.id for i, k in enumerate(self.items)}
         self.by_id = {k.id: k for k in self.items}
+        self._grams = {k.id: (set(bigrams(k.question)), set(bigrams(k.answer))) for k in self.items}
+        df = Counter(g for q, a in self._grams.values() for g in q | a)
+        self._idf = {g: math.log((len(self.items) + 1) / (n + 0.5)) for g, n in df.items()}
+
+    def search(self, text: str, threshold: float = 0.3) -> KnowledgeItem | None:
+        """LLM が使えないときのために、文字の重なりで一番近い知識を探す。近いものがなければ None を返す。"""
+        grams = set(bigrams(text))
+        rare = math.log(len(self.items) + 1) + 0.7
+        total = sum(self._idf.get(g, rare) for g in grams)
+        if not total:
+            return None
+
+        def score(k: KnowledgeItem) -> float:
+            q, a = self._grams[k.id]
+            return sum(self._idf[g] * (1.0 if g in q else 0.5) for g in grams & (q | a)) / total
+
+        best = max(self.items, key=score, default=None)
+        return best if best and score(best) >= threshold else None
 
     def prompt_block(self) -> str:
         lines = [f'<knowledge version="{self.version}">']
@@ -97,6 +131,8 @@ class KnowledgeBase:
             head = f"[{short}] category={k.category}"
             if k.step_no is not None:
                 head += f" step={k.step_no}"
+            if k.video_url:
+                head += " 動画あり"
             lines += [head, f"Q: {k.question}", f"A: {k.answer}"]
         lines.append("</knowledge>")
         return "\n".join(lines)

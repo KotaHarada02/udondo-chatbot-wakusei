@@ -49,10 +49,20 @@ def parse_meta_line(line: str) -> Meta:
     if d is None:
         # #meta で始まる行は、読めなくても客には出さない
         return Meta()
-    emotion = d.get("e") if d.get("e") in EMOTIONS else "neutral"
-    refs = [str(r) for r in d.get("r", []) if isinstance(r, (str, int))]
-    safety = d.get("s") if d.get("s") in SAFETY_KINDS else ""
-    return Meta(emotion=emotion, refs=refs, out_of_knowledge=d.get("o") is True, safety=safety)
+    emotion, safety = _first_text(d.get("e")), _first_text(d.get("s"))
+    refs = d.get("r")
+    refs = refs if isinstance(refs, list) else [refs]
+    return Meta(emotion=emotion if emotion in EMOTIONS else "neutral",
+                refs=[str(r) for r in refs if isinstance(r, (str, int)) and r],
+                out_of_knowledge=d.get("o") in (True, "true"),
+                safety=safety if safety in SAFETY_KINDS else "")
+
+
+def _first_text(v: object) -> str:
+    """LLM は文字列の項目に配列や null を入れることがある。"""
+    if isinstance(v, list):
+        v = v[0] if v else ""
+    return v if isinstance(v, str) else ""
 
 
 class MetaSplitter:

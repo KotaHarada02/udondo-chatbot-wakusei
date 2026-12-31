@@ -9,12 +9,12 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from src.bot.config import get_settings  # noqa: E402
+from src.bot.config import get_settings, get_tenant  # noqa: E402
 
 BOT_TABLES = ["bot_sessions", "bot_turns", "bot_usage", "bot_daily_costs", "bot_unanswered", "bot_rate_limits"]
 
 
-def check_gemini(key: str, model: str) -> str:
+def check_gemini(key: str, model: str, thinking_level: str) -> str:
     if not key:
         return "未設定"
     from google import genai
@@ -24,8 +24,8 @@ def check_gemini(key: str, model: str) -> str:
         client = genai.Client(api_key=key)
         r = client.models.generate_content(
             model=model, contents="「はい」とだけ答えて",
-            config=types.GenerateContentConfig(max_output_tokens=10,
-                                               thinking_config=types.ThinkingConfig(thinking_level="minimal")))
+            config=types.GenerateContentConfig(max_output_tokens=300,
+                                               thinking_config=types.ThinkingConfig(thinking_level=thinking_level)))
         return f"OK。{model} が応答した: {(r.text or '').strip()[:20]}"
     except Exception as e:  # noqa: BLE001
         return f"NG。{type(e).__name__}: {str(e)[:160]}"
@@ -54,10 +54,8 @@ def check_supabase(url: str, key: str) -> list[str]:
 
 def main() -> None:
     s = get_settings()
-    import yaml
-
-    model = yaml.safe_load((Path(__file__).resolve().parents[1] / "tenants/udondo/tenant.yaml").read_text())["llm"]["model"]
-    print("Gemini:", check_gemini(s.gemini_api_key, model))
+    for m in get_tenant("udondo").config["llm"]["models"]:
+        print("Gemini:", check_gemini(s.gemini_api_key, m["model"], m["thinking_level"]))
     for line in check_supabase(s.supabase_url, s.supabase_service_role_key):
         print("Supabase:", line)
     print("IP_HASH_SALT:", "OK" if len(s.ip_hash_salt) >= 20 and s.ip_hash_salt != "demo-salt" else "未設定")

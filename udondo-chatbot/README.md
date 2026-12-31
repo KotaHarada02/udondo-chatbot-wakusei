@@ -1,6 +1,6 @@
-# うどんど Chatbot 見本の無料版
+# うどんど Chatbot
 
-惑星のウドンドの案内役ウドンドが、店の使い方を答えるチャットの見本である。クライアントのオーナー様に見せるために作った。本番は別のリポジトリ `udondo-avatar-bot` の設計で GCP に作る。
+惑星のウドンドの案内役ウドンドが、店の使い方を答えるチャットである。Gemini API の無料枠と Vercel で動く。音声とアバターを持つ版は、別のリポジトリ `udondo-avatar-bot` の設計で GCP に作る。
 
 ## 構成
 
@@ -9,13 +9,39 @@
 | `frontend/` | Next.js。漫画のコマの見た目の客の画面 |
 | `backend/` | FastAPI。`/api/v1/t/{tenant_id}/sessions`、`/chat`、`/feedback` を持つ。形は本番の API 仕様と同じ |
 | `backend/tenants/udondo/` | 店の設定。ペルソナ、緊急時の定型文、画面の文言、テーマ |
+| `backend/tenants/udondo/knowledge.csv` | 店の知識。答えはすべてここを根拠にする |
+| `backend/eval/` | 評価用の質問と採点のスクリプト |
 | `supabase/migrations/` | Supabase に流す SQL |
 
-LLM は Gemini API を使う。鍵がないときは偽の LLM で動くので、画面の確認だけなら鍵は要らない。
+鍵がないときは偽の LLM で動くので、画面の確認だけなら鍵は要らない。
 
-## 無料版の注意
+## 答えの内容を直す
 
-Gemini API の無料枠では、送った内容が Google の製品改善に使われ、人が読むこともある。お店の人が試す見本として使い、実際の客の案内には使わない。
+`knowledge.csv` を直して push する。Supabase の `knowledge_base` テーブルは読まない。`is_active` を `false` にした行は使わない。直したあとは評価を流す。
+
+```bash
+cd backend
+.venv/bin/python eval/run_eval.py --rpm 12
+```
+
+評価は本物の Gemini を呼び、無料枠の回数を使う。終わるまで5分ほどかかる。
+
+## モデルの選び方
+
+`tenant.yaml` の `llm.models` に書いた順に呼ぶ。先頭が決めた秒数のうちに話し始めなければ次も走らせ、早いほうの答えを使う。上限に達したモデルは、枠が戻るまで飛ばす。2026-12-31 に無料枠の鍵で測った結果は次のとおり。
+
+| モデル | 最初の文字まで | 無料枠 |
+|---|---|---|
+| `gemini-3.5-flash-lite` | 0.6秒から6秒 | 1分15回ほど。1日の上限は AI Studio で確かめる |
+| `gemini-4-helium` | 1秒から41秒 | 1日20回 |
+| `gemini-4-hydrogen` | 60秒待っても返らない | 計測できず |
+| `gemini-3.8-flash` | 4秒。混雑の 503 が多い | 計測できず |
+
+全部のモデルが使えないときは、`knowledge.csv` から一番近い答えをそのまま出す。近い答えがなければ、公式 LINE を案内する。
+
+## 無料枠の注意
+
+Gemini API の無料枠では、送った内容が Google の製品改善に使われ、人が読むこともある。画面の下の注意書きで客に伝えている。これを避けたいときは、請求を有効にした鍵に替え、`tenant.yaml` の `llm.billing` を `paid` にする。`paid` では `limits.daily_cost_jpy` が1日の費用の上限として働く。
 
 ## 手元で動かす
 
@@ -39,9 +65,10 @@ http://localhost:3000 を開く。画面の `/api/v1` への通信は手元の F
 
 ## Supabase の準備
 
+Supabase は会話と未回答の質問の記録に使う。つながらないときはメモリに切り替えて会話を続け、その間の記録は残らない。無料のプロジェクトは7日ほど使われないと止まるので、`/api/v1/t/udondo/health` の `store` が `db` かどうかで確かめる。
+
 1. Supabase の SQL エディタで `supabase/migrations/001_bot_tables.sql` を流す
-2. 知識の修正を当てるなら、店に確かめてから `002_knowledge_fixes.sql` を流す
-3. `.env.local` に `NEXT_PUBLIC_SUPABASE_URL` とサービスロールの鍵 `SUPABASE_SERVICE_ROLE_KEY` を入れる
+2. `.env.local` と Vercel の環境変数に `NEXT_PUBLIC_SUPABASE_URL` とサービスロールの鍵 `SUPABASE_SERVICE_ROLE_KEY` を入れる
 
 サービスロールの鍵はサーバーだけが使う。画面のコードには渡さない。
 

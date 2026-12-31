@@ -1,4 +1,4 @@
-# 惑星のウドンドの設定。見本の無料版で使う。
+# 惑星のウドンドの設定。
 tenant_id: udondo
 shop_name: 惑星のウドンド
 languages: [ja, en, zh-Hans, zh-Hant, ko]
@@ -8,14 +8,29 @@ features:
   avatar: false
   image_input: false
 llm:
-  model: gemini-3.5-flash-lite
-  temperature: 0.3
-  max_output_tokens: 300
+  # 無料枠の鍵なら free。請求のある鍵に替えたら paid にすると、limits.daily_cost_jpy の上限が働く
+  billing: free
+  # 上から順に呼ぶ。hedge_seconds のうちに話し始めなければ次も走らせ、早いほうの答えを使う。
+  # 無料枠の Gemini 4 は1日20回まで、最初の文字まで1秒から40秒以上かかった（2026-12-31 に計測）。
+  # 主役にすると開店してすぐ尽きるので控えに置く。請求のある鍵に替えたら、Gemini 4 を上に移してよい
+  models:
+    - model: gemini-3.5-flash-lite
+      thinking_level: low
+      temperature: 0.3
+      hedge_seconds: 6
+    - model: gemini-4-helium
+      thinking_level: minimal
+      hedge_seconds: 6
+    - model: gemini-3.8-flash
+      thinking_level: low
+  # 考えるためのトークンも含む上限。小さくすると答えが途中で切れる
+  max_output_tokens: 1500
   history_turns: 3
 limits:
   session_turns: 20
   session_idle_minutes: 30
-  ip_per_minute: 10
+  # 店の Wi-Fi では客全員が同じ IP アドレスになる
+  ip_per_minute: 30
   daily_cost_jpy: 50
   question_chars: 300
 links:

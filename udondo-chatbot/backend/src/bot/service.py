@@ -3,26 +3,33 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import hmac
+import logging
+import re
 import secrets
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from typing import Any, AsyncIterator
 
 from .config import Tenant
 from .knowledge import KnowledgeCache
 from .llm import LLMProvider, Usage
-from .meta import MetaSplitter
+from .meta import Meta, MetaSplitter
 from .prompt import answer_language, build_contents, build_system_prompt, looks_leaked
 from .safety import SafetyRouter, clean_input, mask_pii
 from .store import Store
 
 JST = timezone(timedelta(hours=9))
+log = logging.getLogger(__name__)
 
-# 有料枠で呼んだ場合の単価。無料枠でも、費用上限の判定と見積もりとの突き合わせに使う
-# 出典 https://ai.google.dev/gemini-api/docs/pricing 確認日 2026-09-25
+# 有料枠で呼んだ場合の単価。無料枠でも、見積もりとの突き合わせのために記録する
+# 出典 https://aistudio.google.com/docs/pricing 確認日 2026-12-31
 PRICES_USD_PER_1M = {
     "gemini-3.5-flash-lite": {"input": 0.30, "cached": 0.03, "output": 2.50},
+    "gemini-4-helium": {"input": 1.50, "cached": 0.075, "output": 7.50},
+    # 2027-01-01 からの単価
+    "gemini-3.8-flash": {"input": 1.50, "cached": 0.15, "output": 7.50},
     "fake": {"input": 0.0, "cached": 0.0, "output": 0.0},
 }
 
@@ -52,7 +59,18 @@ class Event:
     data: dict[str, Any]
 
 
+@dataclass
+class CachedAnswer:
+    meta: Meta
+    text: str
+    at: float = field(default_factory=time.monotonic)
+
+
 class DialogueService:
+    CACHE_SECONDS = 6 * 3600
+    CACHE_SIZE = 300
+    TOKEN_MAX_AGE = timedelta(hours=12)
+
     def __init__(self, tenant: Tenant, store: Store, llm: LLMProvider, knowledge: KnowledgeCache, salt: str,
                  llm_timeout: float = 20.0):
         self.tenant = tenant
@@ -63,6 +81,10 @@ class DialogueService:
         self.salt = salt
         self.llm_timeout = llm_timeout
         self.usd_jpy = float(tenant.config.get("usd_jpy", 158.73))
+        # 無料枠では実際の請求がないので、費用の上限で会話を止めない
+        self.paid = tenant.config["llm"].get("billing", "paid") == "paid"
+        self._answers: dict[tuple[str, str, str], CachedAnswer] = {}
+        self._quick = {_normalize(q) for qs in tenant.copy.get("quick_questions", {}).values() for q in qs}
 
     def ip_hash(self, ip: str) -> str:
         return hashlib.sha256((self.salt + ip).encode()).hexdigest()[:24]
@@ -70,21 +92,40 @@ class DialogueService:
     async def create_session(self, ip: str, language: str | None) -> dict[str, Any]:
         await self._rate_limit(ip)
         lang = language if language in self.tenant.languages else self.tenant.config.get("default_language", "ja")
-        sid = secrets.token_urlsafe(18)
         t = now()
-        await self.store.create_session({"id": sid, "tenant_id": self.tenant.id, "created_at": t, "last_active_at": t,
-                                         "language": lang, "turn_count": 0, "ip_hash": self.ip_hash(ip)})
+        sid = self._sign(f"{int(t.timestamp())}.{secrets.token_urlsafe(12)}.{lang}")
+        await self.store.create_session(self._new_session(sid, lang, ip, t))
         idle = self.tenant.limits["session_idle_minutes"]
         return {"session_id": sid, "expires_at": (t + timedelta(minutes=idle)).isoformat(),
                 "remaining_turns": self.tenant.limits["session_turns"], "language": lang}
+
+    def _new_session(self, sid: str, lang: str, ip: str, t: datetime) -> dict[str, Any]:
+        return {"id": sid, "tenant_id": self.tenant.id, "created_at": t, "last_active_at": t,
+                "language": lang, "turn_count": 0, "ip_hash": self.ip_hash(ip)}
+
+    def _sign(self, payload: str) -> str:
+        sig = hmac.new(self.salt.encode(), f"{self.tenant.id}.{payload}".encode(), hashlib.sha256).hexdigest()[:32]
+        return f"{payload}.{sig}"
+
+    async def _restore_session(self, session_id: str, ip: str) -> dict[str, Any] | None:
+        """保存先に行がなくても、署名が正しければ続ける。サーバーが入れ替わったときや DB の障害時に使う。"""
+        payload, _, _ = session_id.rpartition(".")
+        if not payload or not hmac.compare_digest(self._sign(payload).encode(), session_id.encode()):
+            return None
+        issued, _, lang = payload.split(".")
+        if now() - datetime.fromtimestamp(int(issued), JST) > self.TOKEN_MAX_AGE:
+            return None
+        row = self._new_session(session_id, lang, ip, now())
+        await self.store.create_session(row)
+        return row
 
     async def _rate_limit(self, ip: str) -> None:
         key = f"ip:{self.ip_hash(ip)}:{now().strftime('%Y%m%d%H%M')}"
         if await self.store.hit(self.tenant.id, key) > self.tenant.limits["ip_per_minute"]:
             raise GuardError(429, "rate_limited", "少し時間をおいてからもう一度試してください")
 
-    async def _load_session(self, session_id: str) -> dict[str, Any]:
-        s = await self.store.get_session(self.tenant.id, session_id)
+    async def _load_session(self, session_id: str, ip: str = "") -> dict[str, Any]:
+        s = await self.store.get_session(self.tenant.id, session_id) or await self._restore_session(session_id, ip)
         if not s:
             raise GuardError(401, "unauthorized", "セッションがありません")
         last = s["last_active_at"]
@@ -100,11 +141,14 @@ class DialogueService:
             raise GuardError(400, "invalid_input", "質問が空です")
         if len(message) > self.tenant.limits["question_chars"]:
             raise GuardError(400, "invalid_input", "質問が長すぎます")
-        await self._rate_limit(ip)
-        session = await self._load_session(session_id)
-        if await self.store.daily_cost(self.tenant.id, today()) >= self.tenant.limits["daily_cost_jpy"]:
-            raise GuardError(503, "daily_cap", "本日の上限に達しました")
+        # 3つの確認を同時に行い、DB の往復を1回分の待ち時間にする
+        _, session, _ = await _all_or_first_error(
+            self._rate_limit(ip), self._load_session(session_id, ip), self._check_daily_cap())
         return session
+
+    async def _check_daily_cap(self) -> None:
+        if self.paid and await self.store.daily_cost(self.tenant.id, today()) >= self.tenant.limits["daily_cost_jpy"]:
+            raise GuardError(503, "daily_cap", "本日の上限に達しました")
 
     async def chat(self, session: dict[str, Any], message: str, language: str | None) -> AsyncIterator[Event]:
         limits = self.tenant.limits
@@ -132,12 +176,25 @@ class DialogueService:
             yield Event("done", {"turn_id": turn_id, "remaining_turns": remaining, "usage": {"cost_usd": 0}})
             return
 
-        kb = self.knowledge.get()
-        system = build_system_prompt(self.tenant, kb)
+        kb = await asyncio.to_thread(self.knowledge.get)
         # 言語が変わったときは、違う言語の履歴を渡さない。履歴の言語に答えが引きずられるため
-        history = [(t["user_text_masked"], t["bot_text"])
-                   for t in await self.store.recent_turns(session["id"], self.tenant.config["llm"]["history_turns"])
+        turns = await self.store.recent_turns(session["id"], self.tenant.config["llm"]["history_turns"]) if seq > 1 else []
+        history = [(t["user_text_masked"], t["bot_text"]) for t in turns
                    if answer_language(t["user_text_masked"], ui_lang) == lang]
+
+        # 前のやり取りに左右されない質問は、同じ答えを使い回して無料枠の回数を節約する
+        cache_key = (kb.version, lang, _normalize(text)) if not history or _normalize(text) in self._quick else None
+        if cached := self._cached(cache_key):
+            yield self._meta_event(turn_id, lang, cached.meta, kb)
+            yield Event("delta", {"text": cached.text})
+            row = base | {"bot_text": cached.text, "emotion": cached.meta.emotion,
+                          "refs": [k.id for k in kb.resolve(cached.meta.refs)],
+                          "latency_first_ms": _ms(started), "latency_total_ms": _ms(started)}
+            await self._finish(session, row, None)
+            yield self._done_event(turn_id, remaining, 0.0, kb, row)
+            return
+
+        system = build_system_prompt(self.tenant, kb)
         contents = build_contents(history, ui_lang, text)
 
         splitter = MetaSplitter()
@@ -154,7 +211,7 @@ class DialogueService:
                     meta_sent = True
                     if splitter.meta.safety:
                         break
-                    yield self._meta_event(turn_id, lang, splitter, kb)
+                    yield self._meta_event(turn_id, lang, splitter.meta, kb)
                 if out:
                     body.append(out)
                     first_ms = first_ms or _ms(started)
@@ -163,12 +220,23 @@ class DialogueService:
             if tail:
                 body.append(tail)
             if not meta_sent and not (splitter.meta and splitter.meta.safety):
-                yield self._meta_event(turn_id, lang, splitter, kb)
+                yield self._meta_event(turn_id, lang, splitter.meta, kb)
                 if tail:
                     yield Event("delta", {"text": tail})
         except Exception as e:  # noqa: BLE001 LLM の失敗はすべて縮退として扱う
-            await self._finish(session, base | {"bot_text": "".join(body), "error": type(e).__name__,
-                                                "latency_total_ms": _ms(started)}, usage)
+            log.error("LLM の失敗: %s %s", type(e).__name__, e)
+            # 何も送っていなければ、店の知識から一番近いものをそのまま読み上げる。知識は日本語なので日本語の質問に限る
+            item = kb.search(text) if not meta_sent and lang == "ja" else None
+            row = base | {"bot_text": "".join(body), "error": type(e).__name__, "latency_total_ms": _ms(started)}
+            if item:
+                row |= {"bot_text": f"いまは考える力が落ちていてな。店の案内をそのまま読むぞ。\n{item.answer}", "refs": [item.id]}
+                await self._finish(session, row, usage)
+                yield Event("meta", {"turn_id": turn_id, "language": lang, "emotion": "neutral", "refs": [],
+                                     "out_of_knowledge": False, "attachments": item.attachments()})
+                yield Event("delta", {"text": row["bot_text"]})
+                yield self._done_event(turn_id, remaining, 0.0, kb, row)
+                return
+            await self._finish(session, row, usage)
             yield Event("degraded", {"reason": "llm_error"})
             return
 
@@ -190,16 +258,32 @@ class DialogueService:
                       "out_of_knowledge": bool(meta and meta.out_of_knowledge), "safety_id": safety_id,
                       "latency_first_ms": first_ms, "latency_total_ms": _ms(started)}
         cost = await self._finish(session, row, usage)
+        if meta and not (meta.broken or meta.safety or meta.out_of_knowledge or looks_leaked("".join(body))) and bot_text:
+            self._remember(cache_key, CachedAnswer(meta, bot_text))
         if row["out_of_knowledge"]:
             await self.store.add_unanswered({"id": f"{turn_id}-ook", "tenant_id": self.tenant.id,
                                              "session_id": session["id"], "turn_id": turn_id,
                                              "question_masked": text, "language": lang, "reason": "out_of_knowledge",
                                              "created_at": now()})
+        yield self._done_event(turn_id, remaining, cost, kb, row)
+
+    def _cached(self, key: tuple[str, str, str] | None) -> CachedAnswer | None:
+        hit = self._answers.get(key) if key else None
+        return hit if hit and time.monotonic() - hit.at < self.CACHE_SECONDS else None
+
+    def _remember(self, key: tuple[str, str, str] | None, answer: CachedAnswer) -> None:
+        if key is None:
+            return
+        while len(self._answers) >= self.CACHE_SIZE:
+            self._answers.pop(next(iter(self._answers)))
+        self._answers[key] = answer
+
+    def _done_event(self, turn_id: str, remaining: int, cost: float, kb, row: dict[str, Any]) -> Event:
         done = {"turn_id": turn_id, "remaining_turns": remaining, "usage": {"cost_usd": round(cost, 6)}}
-        extra = self._mentioned_links(kb, bot_text, row["refs"]) if not safety_id else []
+        extra = self._mentioned_links(kb, row["bot_text"], row["refs"]) if not row.get("safety_id") else []
         if extra:
             done["attachments"] = extra
-        yield Event("done", done)
+        return Event("done", done)
 
     @staticmethod
     def _mentioned_links(kb, text: str, ref_ids: list[str]) -> list[dict[str, str]]:
@@ -212,29 +296,20 @@ class DialogueService:
         return list({a["url"]: a for a in out}.values())
 
     async def _generate(self, system: str, contents: list[dict[str, Any]], usage: Usage) -> AsyncIterator[str]:
-        """時間切れか失敗のとき、何も送っていなければ1回だけ再試行する。"""
-        for attempt in range(2):
-            sent = False
-            try:
-                agen = self.llm.stream(system, contents, usage).__aiter__()
-                deadline = time.monotonic() + self.llm_timeout
-                while True:
-                    left = deadline - time.monotonic()
-                    if left <= 0:
-                        raise TimeoutError
-                    try:
-                        piece = await asyncio.wait_for(agen.__anext__(), timeout=left)
-                    except StopAsyncIteration:
-                        return
-                    sent = True
-                    yield piece
-            except Exception:
-                if sent or attempt == 1:
-                    raise
-                await asyncio.sleep(0.5)
+        """全体の制限時間を守る。モデルの切り替えは LLM の側が行う。"""
+        agen = self.llm.stream(system, contents, usage).__aiter__()
+        deadline = time.monotonic() + self.llm_timeout
+        try:
+            while True:
+                try:
+                    yield await asyncio.wait_for(agen.__anext__(), timeout=max(deadline - time.monotonic(), 0))
+                except StopAsyncIteration:
+                    return
+        finally:
+            await agen.aclose()
 
-    def _meta_event(self, turn_id: str, lang: str, splitter: MetaSplitter, kb) -> Event:
-        m = splitter.meta
+    @staticmethod
+    def _meta_event(turn_id: str, lang: str, m: Meta | None, kb) -> Event:
         items = kb.resolve(m.refs) if m else []
         # 同じ行き先のボタンは1つにまとめる
         attachments = list({a["url"]: a for k in items for a in k.attachments()}.values())
@@ -243,17 +318,17 @@ class DialogueService:
                               "attachments": attachments})
 
     async def _finish(self, session: dict[str, Any], row: dict[str, Any], usage: Usage | None) -> float:
-        await self.store.add_turn(row)
-        await self.store.update_session(session["id"], {"turn_count": row["seq"], "last_active_at": now()})
-        cost = 0.0
+        cost = cost_usd(usage) if usage else 0.0
+        writes = [self.store.add_turn(row),
+                  self.store.update_session(session["id"], {"turn_count": row["seq"], "last_active_at": now()}),
+                  self.store.add_daily_cost(self.tenant.id, today(), cost * self.usd_jpy, 1 if row["seq"] == 1 else 0, 1)]
         if usage:
-            cost = cost_usd(usage)
-            await self.store.add_usage({"tenant_id": self.tenant.id, "session_id": session["id"], "turn_id": row["id"],
+            writes.append(self.store.add_usage({"tenant_id": self.tenant.id, "session_id": session["id"], "turn_id": row["id"],
                                         "kind": "llm", "provider": self.llm.name, "model": usage.model,
                                         "input_tokens": usage.input_tokens, "cached_tokens": usage.cached_tokens,
                                         "output_tokens": usage.output_tokens, "thinking_tokens": usage.thinking_tokens,
-                                        "cost_usd": round(cost, 6), "cost_jpy": round(cost * self.usd_jpy, 4)})
-        await self.store.add_daily_cost(self.tenant.id, today(), cost * self.usd_jpy, 1 if row["seq"] == 1 else 0, 1)
+                                        "cost_usd": round(cost, 6), "cost_jpy": round(cost * self.usd_jpy, 4)}))
+        await asyncio.gather(*writes)
         return cost
 
     async def feedback(self, session_id: str, turn_id: str, resolved: bool) -> None:
@@ -266,6 +341,19 @@ class DialogueService:
             await self.store.add_unanswered({"id": f"{turn_id}-nr", "tenant_id": self.tenant.id, "session_id": session_id,
                                              "turn_id": turn_id, "question_masked": question, "language": "",
                                              "reason": "not_resolved", "created_at": now()})
+
+
+async def _all_or_first_error(*aws):
+    """同時に待ち、失敗があれば引数の順で最初のものを投げる。"""
+    results = await asyncio.gather(*aws, return_exceptions=True)
+    for r in results:
+        if isinstance(r, BaseException):
+            raise r
+    return results
+
+
+def _normalize(text: str) -> str:
+    return re.sub(r"[\s?？!！。、.,]+", "", text).lower()
 
 
 def _ms(started: float) -> int:

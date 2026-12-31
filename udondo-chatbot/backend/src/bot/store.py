@@ -2,9 +2,13 @@
 from __future__ import annotations
 
 import asyncio
+import logging
+import time
 from collections import defaultdict
 from datetime import datetime
 from typing import Any, Protocol
+
+log = logging.getLogger(__name__)
 
 
 class Store(Protocol):
@@ -22,7 +26,9 @@ class Store(Protocol):
 
 
 class MemoryStore:
-    """手元とテスト用。プロセスが止まると消える。"""
+    """手元とテスト、DB の障害時に使う。プロセスが止まると消える。"""
+
+    MAX_ROWS = 5000
 
     def __init__(self) -> None:
         self.sessions: dict[str, dict[str, Any]] = {}
@@ -33,6 +39,8 @@ class MemoryStore:
         self.hits: dict[tuple[str, str], int] = defaultdict(int)
 
     async def create_session(self, row):
+        while len(self.sessions) >= self.MAX_ROWS:
+            self.sessions.pop(next(iter(self.sessions)))
         self.sessions[row["id"]] = dict(row)
 
     async def get_session(self, tenant_id, session_id):
@@ -40,10 +48,11 @@ class MemoryStore:
         return dict(s) if s and s["tenant_id"] == tenant_id else None
 
     async def update_session(self, session_id, fields):
-        self.sessions[session_id].update(fields)
+        self.sessions.setdefault(session_id, {}).update(fields)
 
     async def add_turn(self, row):
         self.turns.append(dict(row))
+        del self.turns[:-self.MAX_ROWS]
 
     async def recent_turns(self, session_id, n):
         rows = [t for t in self.turns if t["session_id"] == session_id]
@@ -58,6 +67,7 @@ class MemoryStore:
 
     async def add_usage(self, row):
         self.usage.append(dict(row))
+        del self.usage[:-self.MAX_ROWS]
 
     async def add_daily_cost(self, tenant_id, day, jpy, conversations, turns):
         c = self.costs[(tenant_id, day)]
@@ -70,8 +80,11 @@ class MemoryStore:
 
     async def add_unanswered(self, row):
         self.unanswered.append(dict(row))
+        del self.unanswered[:-self.MAX_ROWS]
 
     async def hit(self, tenant_id, key):
+        while len(self.hits) >= self.MAX_ROWS:
+            self.hits.pop(next(iter(self.hits)))
         self.hits[(tenant_id, key)] += 1
         return self.hits[(tenant_id, key)]
 
@@ -130,6 +143,34 @@ class SupabaseStore:
     async def hit(self, tenant_id, key):
         res = await self._run(lambda: self._db.rpc("bot_hit", {"p_tenant_id": tenant_id, "p_key": key}).execute())
         return int(res.data)
+
+
+class ResilientStore:
+    """DB に書けないときはメモリに切り替える。記録の失敗で客との会話を止めない。"""
+
+    def __init__(self, primary: Store, fallback: Store, timeout: float = 2.5, cooldown: float = 60.0):
+        self.primary, self.fallback = primary, fallback
+        self._timeout, self._cooldown = timeout, cooldown
+        self._down_until = 0.0
+
+    @property
+    def degraded(self) -> bool:
+        return time.monotonic() < self._down_until
+
+    def __getattr__(self, name: str):
+        if name.startswith("_"):
+            raise AttributeError(name)
+
+        async def call(*args):
+            if not self.degraded:
+                try:
+                    return await asyncio.wait_for(getattr(self.primary, name)(*args), self._timeout)
+                except Exception as e:  # noqa: BLE001 DB の障害はすべてメモリで続ける
+                    self._down_until = time.monotonic() + self._cooldown
+                    log.error("DB の %s に失敗。%.0f 秒はメモリに保存する: %s %s", name, self._cooldown, type(e).__name__, e)
+            return await getattr(self.fallback, name)(*args)
+
+        return call
 
 
 def _jsonable(row: dict[str, Any]) -> dict[str, Any]:

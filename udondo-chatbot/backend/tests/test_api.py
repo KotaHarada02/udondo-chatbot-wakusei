@@ -96,6 +96,7 @@ def test_daily_cap(client):
     from src.bot.service import today
 
     svc = service_for("udondo")
+    svc.paid = True
     s = start(client)
     asyncio.run(svc.store.add_daily_cost("udondo", today(), 60.0, 0, 0))
     r = ask(client, s["session_id"], "麺の茹で方")
@@ -126,7 +127,7 @@ def test_history_of_other_language_is_dropped(client):
     svc.llm.stream = spy
     s = start(client)
     ask(client, s["session_id"], "麺の茹で方と茹で時間")
-    ask(client, s["session_id"], "麺は何分？")
+    ask(client, s["session_id"], "麺を茹でる機械は？")
     ask(client, s["session_id"], "How long do I boil noodles?")
     # 2問目は日本語の履歴1往復を含み、3問目は英語なので履歴を含まない
     assert seen == [1, 3, 1]
@@ -138,3 +139,63 @@ def test_mentioned_link_is_added_on_done(client):
     events = parse_sse(ask(client, s["session_id"], "今日の天気は？").text)
     done = events[-1][1]
     assert done["attachments"][0]["label"] == "line"
+
+
+def test_free_tier_is_not_stopped_by_daily_cap(client):
+    import asyncio
+
+    from src.bot.api import service_for
+    from src.bot.service import today
+
+    s = start(client)
+    asyncio.run(service_for("udondo").store.add_daily_cost("udondo", today(), 9999.0, 0, 0))
+    assert ask(client, s["session_id"], "麺の茹で方").status_code == 200
+
+
+def test_session_survives_server_replacement(client):
+    from src.bot import api
+
+    s = start(client)
+    api._services.clear()
+    api._store.cache_clear()
+    assert ask(client, s["session_id"], "麺の茹で方と茹で時間").status_code == 200
+    assert ask(client, s["session_id"][:-1] + "0x", "麺の茹で方").status_code == 401
+    assert ask(client, "1.2.3.4.5", "麺の茹で方").status_code == 401
+
+
+def test_same_question_is_answered_from_cache(client):
+    from src.bot.api import service_for
+
+    svc = service_for("udondo")
+    calls = []
+    orig = svc.llm.stream
+
+    def spy(*args):
+        calls.append(1)
+        return orig(*args)
+
+    svc.llm.stream = spy
+    first = parse_sse(ask(client, start(client)["session_id"], "麺の茹で方と茹で時間を教えて").text)
+    second = parse_sse(ask(client, start(client)["session_id"], "麺の茹で方と茹で時間を教えて？").text)
+    text = lambda evs: "".join(d["text"] for n, d in evs if n == "delta")
+    assert len(calls) == 1 and text(first) == text(second) and second[0][1]["refs"] == first[0][1]["refs"]
+
+
+def test_knowledge_is_read_out_when_every_model_fails(client):
+    from src.bot.api import service_for
+    from src.bot.llm import LLMUnavailable
+
+    async def broken(system, contents, usage):
+        raise LLMUnavailable
+        yield ""
+
+    service_for("udondo").llm.stream = broken
+    s = start(client)
+    events = parse_sse(ask(client, s["session_id"], "支払い方法を教えて").text)
+    assert [n for n, _ in events] == ["meta", "delta", "done"]
+    assert "オレンジ色のポスト" in events[1][1]["text"] and events[0][1]["attachments"][0]["label"] == "line"
+    assert parse_sse(ask(client, s["session_id"], "今日の天気は？").text) == [("degraded", {"reason": "llm_error"})]
+
+
+def test_health(client):
+    assert client.get("/api/v1/t/udondo/health").json() == {"llm": "fake", "knowledge": 44, "store": "memory"}

@@ -11,7 +11,7 @@ const body = Zen_Kaku_Gothic_New({ weight: ["500", "700", "900"], subsets: ["lat
 
 export const metadata: Metadata = {
   title: "ウドンド | 惑星のウドンド",
-  description: "惑星のウドンドの案内役ウドンドが、店の使い方を答える AI チャットの見本です。",
+  description: "惑星のウドンドの案内役ウドンドが、麺の茹で方や支払い方法など、店の使い方に答える AI チャットです。",
   icons: {
     icon: [
       { url: "/icon-light-32x32.png", media: "(prefers-color-scheme: light)" },

@@ -17,12 +17,19 @@ def router():
     ("煙が出ている", "fire"),
     ("不審な人がいて怖い", "suspicious"),
     ("友達が倒れた", "sick"),
+    ("熱湯が手にかかった", "burn"),
+    ("指を切った", "injury"),
+    ("救急車を呼んで", "sick"),
 ])
 def test_detect(router, text, kind):
     assert router.detect(text) == kind
 
 
-@pytest.mark.parametrize("text", ["スープが熱い", "麺が硬くて顎が痛い", "何分茹でる？"])
+@pytest.mark.parametrize("text", [
+    "スープが熱い", "麺が硬くて顎が痛い", "何分茹でる？", "初めてやけどどうしたらええの？", "初めてやけど、したいことがある",
+    "やけどしないコツは？", "麺を切ったけど大丈夫？", "テボが倒れた", "Can I smoke here?", "I burned my noodles",
+    "スープがかかった服を洗いたい",
+])
 def test_no_false_positive(router, text):
     assert router.detect(text) is None
 

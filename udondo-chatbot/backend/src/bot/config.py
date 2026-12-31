@@ -1,6 +1,7 @@
 """環境変数と店の設定を読み込む。"""
 from __future__ import annotations
 
+import hashlib
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
@@ -38,6 +39,11 @@ class Settings(BaseSettings):
     @property
     def use_supabase(self) -> bool:
         return bool(self.supabase_url and self.supabase_service_role_key)
+
+    @property
+    def session_secret(self) -> str:
+        """セッションの署名に使う秘密。IP_HASH_SALT を入れ忘れても推測されないよう、サーバーだけが持つ鍵も混ぜる。"""
+        return hashlib.sha256(f"{self.ip_hash_salt}|{self.gemini_api_key}|{self.supabase_service_role_key}".encode()).hexdigest()
 
 
 @lru_cache

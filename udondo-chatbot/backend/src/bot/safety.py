@@ -18,17 +18,14 @@ class SafetyAnswer:
 class SafetyRouter:
     def __init__(self, tenant: Tenant):
         self.templates = tenant.safety.get("templates", {})
+        self._patterns = {tid: re.compile("|".join(f"(?:{p})" for p in t["patterns"]), re.I)
+                          for tid, t in self.templates.items()}
         self.note = tenant.safety.get("note", {})
         self.default_language = tenant.config.get("default_language", "ja")
 
     def detect(self, text: str) -> str | None:
-        """キーワードで緊急の種類を探す。見つからなければ None を返す。"""
-        lowered = text.lower()
-        for tid, t in self.templates.items():
-            for kw in t.get("keywords", []):
-                if kw.lower() in lowered:
-                    return tid
-        return None
+        """言い回しで緊急の種類を探す。見つからなければ None を返し、残りは LLM のメタ行に任せる。"""
+        return next((tid for tid, p in self._patterns.items() if p.search(text)), None)
 
     def answer(self, template_id: str, language: str) -> SafetyAnswer:
         t = self.templates[template_id]

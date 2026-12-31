@@ -107,10 +107,10 @@ export function MangaApp() {
   const patchBot = (id: string, fn: (m: BotMessage) => BotMessage) =>
     setMessages((ms) => ms.map((m) => (m.id === id && m.role === "bot" ? fn(m) : m)))
 
-  async function ask(text: string, retried = false) {
+  async function ask(text: string, renewedSession?: string) {
     const question = text.trim()
-    if (!question || busy) return
-    let sid = sessionId
+    if (!question || (busy && !renewedSession)) return
+    let sid = renewedSession ?? sessionId
     if (!sid) {
       sid = await connect(lang)
       if (!sid) return
@@ -118,7 +118,7 @@ export function MangaApp() {
     setBusy(true)
     setNotice(null)
     const botId = uid()
-    if (!retried) setMessages((ms) => [...ms, { id: uid(), role: "user", text: question }])
+    if (!renewedSession) setMessages((ms) => [...ms, { id: uid(), role: "user", text: question }])
     setMessages((ms) => [...ms, { id: botId, role: "bot", text: "", emotion: "think", pending: true, ook: false, attachments: [] }])
     try {
       for await (const ev of streamChat(TENANT, sid, question, lang)) {
@@ -143,24 +143,26 @@ export function MangaApp() {
             setRemaining(0)
             setNotice(s.limitReached)
           } else {
-            setFallback(true)
+            setNotice(s.errors.llm_error)
+            setInput(question)
           }
         }
       }
     } catch (e) {
       setMessages((ms) => ms.filter((m) => m.id !== botId))
-      if (e instanceof ApiError && e.status === 401 && !retried) {
-        setSessionId(null)
-        setBusy(false)
+      if (e instanceof ApiError && e.status === 401 && !renewedSession) {
+        // 期限が切れたら、つなぎ直して同じ質問を送り直す
         const fresh = await connect(lang)
-        if (fresh) {
-          setSessionId(fresh)
-          setNotice(s.errors.unauthorized)
-        }
+        if (fresh) await ask(question, fresh)
         return
       }
-      if (e instanceof ApiError && e.status === 429) setNotice(s.errors.rate_limited)
-      else setFallback(true)
+      if (e instanceof ApiError && e.code === "daily_cap") {
+        setFallback(true)
+        return
+      }
+      // 一時的な失敗では会話を消さず、質問を入力欄に戻して送り直せるようにする
+      setNotice(e instanceof ApiError && e.status === 429 ? s.errors.rate_limited : s.errors.llm_error)
+      setInput(question)
     } finally {
       patchBot(botId, (m) => ({ ...m, pending: false }))
       setBusy(false)

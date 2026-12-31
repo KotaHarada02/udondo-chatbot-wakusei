@@ -52,3 +52,10 @@ def test_unreadable_meta_line_is_never_shown():
     s = MetaSplitter()
     assert s.feed("#meta {{{\n本文") == "本文"
     assert not s.meta.broken
+
+
+def test_parse_accepts_wrong_types():
+    m = parse_meta_line('#meta {"e":["smile"],"r":"K3","o":"true","s":[]}')
+    assert (m.emotion, m.refs, m.out_of_knowledge, m.safety) == ("smile", ["K3"], True, "")
+    m = parse_meta_line('#meta {"e":null,"r":null,"o":null,"s":["burn"]}')
+    assert (m.emotion, m.refs, m.out_of_knowledge, m.safety) == ("neutral", [], False, "burn")

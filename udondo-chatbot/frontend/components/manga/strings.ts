@@ -41,7 +41,7 @@ const ja: Strings = {
   lineHelp: "公式 LINE のヘルプを開く",
   lineNote: "店からの返事には時間がかかることがあります",
   remaining: (n) => `この会話で質問できるのは、あと${n}回です`,
-  notice: "答えているのは AI です。質問は案内の改善のため保存します。名前や電話番号は入力しないでください。",
+  notice: "答えているのは AI で、間違えることがあります。質問は案内の改善のため保存し、AI を提供する Google のサービス改善にも使われます。名前や電話番号は入力しないでください。",
   retry: "もう一度つなぐ",
   close: "閉じる",
   textSize: "文字の大きさを変える",
@@ -51,7 +51,7 @@ const ja: Strings = {
   limitReached: "この会話の質問の回数が上限に達しました。公式 LINE のヘルプをご利用ください。",
   errors: {
     rate_limited: "少し時間をおいてから、もう一度送ってください。",
-    unauthorized: "しばらく時間がたったので、つなぎ直しました。もう一度送ってください。",
+    llm_error: "うまく答えられませんでした。もう一度送ってください。急ぐときは公式 LINE のヘルプをご利用ください。",
   },
 }
 
@@ -65,7 +65,7 @@ const en: Strings = {
   lineHelp: "Open official LINE help",
   lineNote: "Replies from the shop may take time",
   remaining: (n) => `${n} questions left in this chat`,
-  notice: "An AI is answering. Questions are stored to improve the guide. Please do not enter your name or phone number.",
+  notice: "An AI is answering and may make mistakes. Questions are stored to improve this guide and are also used by Google, the AI provider, to improve its services. Please do not enter your name or phone number.",
   retry: "Reconnect",
   close: "Close",
   textSize: "Change text size",
@@ -75,7 +75,7 @@ const en: Strings = {
   limitReached: "You have reached the question limit for this chat. Please use the official LINE help.",
   errors: {
     rate_limited: "Please wait a moment and try again.",
-    unauthorized: "The connection was renewed. Please send your question again.",
+    llm_error: "Something went wrong. Please send it again, or use the official LINE help if you are in a hurry.",
   },
 }
 
@@ -90,11 +90,15 @@ const zhHans: Strings = {
   lineHelp: "打开官方 LINE 帮助",
   lineNote: "店铺回复可能需要一些时间",
   remaining: (n) => `本次对话还可以提问 ${n} 次`,
-  notice: "回答的是 AI。为改进服务会保存提问内容。请不要输入姓名或电话号码。",
+  notice: "回答的是 AI，可能会出错。提问内容会被保存以改进服务，也会被 AI 提供方 Google 用于改进其服务。请不要输入姓名或电话号码。",
   retry: "重新连接",
   close: "关闭",
   quickTitle: "常见问题",
   links: { line: "打开官方 LINE", map: "打开地图", video: "观看视频", manga: "阅读漫画", link: "打开链接" },
+  limitReached: "本次对话的提问次数已达上限。请使用官方 LINE 的帮助。",
+  textSize: "更改文字大小",
+  language: "更改语言",
+  errors: { rate_limited: "请稍等片刻再试。", llm_error: "回答失败，请再发送一次。着急时请使用官方 LINE 的帮助。" },
 }
 
 const zhHant: Strings = {
@@ -108,11 +112,15 @@ const zhHant: Strings = {
   lineHelp: "開啟官方 LINE 說明",
   lineNote: "店鋪回覆可能需要一些時間",
   remaining: (n) => `本次對話還可以提問 ${n} 次`,
-  notice: "回答的是 AI。為改進服務會保存提問內容。請不要輸入姓名或電話號碼。",
+  notice: "回答的是 AI，可能會出錯。提問內容會被保存以改進服務，也會被 AI 提供方 Google 用於改進其服務。請不要輸入姓名或電話號碼。",
   retry: "重新連線",
   close: "關閉",
   quickTitle: "常見問題",
   links: { line: "開啟官方 LINE", map: "開啟地圖", video: "觀看影片", manga: "閱讀漫畫", link: "開啟連結" },
+  limitReached: "本次對話的提問次數已達上限。請使用官方 LINE 的說明。",
+  textSize: "變更文字大小",
+  language: "變更語言",
+  errors: { rate_limited: "請稍等片刻再試。", llm_error: "回答失敗，請再傳送一次。急需協助時請使用官方 LINE 的說明。" },
 }
 
 const ko: Strings = {
@@ -126,11 +134,15 @@ const ko: Strings = {
   lineHelp: "공식 LINE 도움말 열기",
   lineNote: "가게의 답장은 시간이 걸릴 수 있습니다",
   remaining: (n) => `이 대화에서 ${n}번 더 질문할 수 있습니다`,
-  notice: "AI가 답하고 있습니다. 질문은 안내 개선을 위해 저장됩니다. 이름이나 전화번호는 입력하지 마세요.",
+  notice: "AI가 답하며 틀릴 수 있습니다. 질문은 안내 개선을 위해 저장되고, AI 제공사인 Google의 서비스 개선에도 사용됩니다. 이름이나 전화번호는 입력하지 마세요.",
   retry: "다시 연결",
   close: "닫기",
   quickTitle: "자주 묻는 질문",
   links: { line: "공식 LINE 열기", map: "지도 열기", video: "동영상 보기", manga: "만화 읽기", link: "링크 열기" },
+  limitReached: "이 대화의 질문 횟수가 상한에 도달했습니다. 공식 LINE 도움말을 이용해 주세요.",
+  textSize: "글자 크기 바꾸기",
+  language: "언어 바꾸기",
+  errors: { rate_limited: "잠시 후 다시 시도해 주세요.", llm_error: "답변하지 못했습니다. 다시 보내 주세요. 급할 때는 공식 LINE 도움말을 이용해 주세요." },
 }
 
 export const STRINGS: Record<Lang, Strings> = { ja, en, "zh-Hans": zhHans, "zh-Hant": zhHant, ko }

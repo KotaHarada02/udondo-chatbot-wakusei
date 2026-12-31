@@ -10,10 +10,10 @@ from fastapi.responses import JSONResponse, Response, StreamingResponse
 from pydantic import BaseModel, Field
 
 from .config import Tenant, get_settings, get_tenant
-from .knowledge import KnowledgeBase, KnowledgeCache, KnowledgeItem, from_supabase_row, load_sample
-from .llm import FakeLLM, GeminiDeveloperLLM
+from .knowledge import KnowledgeBase, KnowledgeCache, KnowledgeItem, load_bundled
+from .llm import Candidate, FakeLLM, GeminiDeveloperLLM, HedgedLLM, gemini_client
 from .service import DialogueService, GuardError
-from .store import MemoryStore, SupabaseStore
+from .store import MemoryStore, ResilientStore, SupabaseStore
 
 router = APIRouter(prefix="/api/v1")
 
@@ -35,32 +35,31 @@ class FeedbackRequest(BaseModel):
 @lru_cache
 def _store():
     s = get_settings()
-    return SupabaseStore(s.supabase_url, s.supabase_service_role_key) if s.use_supabase else MemoryStore()
+    if not s.use_supabase:
+        return MemoryStore()
+    return ResilientStore(SupabaseStore(s.supabase_url, s.supabase_service_role_key), MemoryStore())
 
 
 _services: dict[str, DialogueService] = {}
 
 
 def _knowledge_loader(tenant_id: str):
-    s = get_settings()
     links = [KnowledgeItem(**r) for r in get_tenant(tenant_id).config.get("link_knowledge", [])]
 
     def load() -> KnowledgeBase:
-        kb = _load_base()
+        kb = load_bundled(tenant_id)
         return KnowledgeBase(kb.items + links, version=kb.version)
 
-    def _load_base() -> KnowledgeBase:
-        if s.use_supabase:
-            from supabase import create_client
-
-            db = create_client(s.supabase_url, s.supabase_service_role_key)
-            rows = (db.table("knowledge_base").select("id,title,content,category,metadata,is_active,updated_at")
-                    .eq("is_active", True).execute().data or [])
-            version = max((r.get("updated_at") or "" for r in rows), default="0")
-            return KnowledgeBase([from_supabase_row(r) for r in rows], version=version[:19])
-        return KnowledgeBase(load_sample(tenant_id), version="sample")
-
     return load
+
+
+def _llm(cfg: dict[str, Any], api_key: str) -> HedgedLLM:
+    client = gemini_client(api_key)
+    return HedgedLLM([
+        Candidate(GeminiDeveloperLLM(client, m["model"], m.get("thinking_level"), m.get("temperature"), cfg["max_output_tokens"]),
+                  hedge_seconds=m.get("hedge_seconds", 2.5))
+        for m in cfg["models"]
+    ])
 
 
 def service_for(tenant_id: str) -> DialogueService:
@@ -71,10 +70,8 @@ def service_for(tenant_id: str) -> DialogueService:
             raise HTTPException(404, detail={"code": "not_found", "message": "店がありません"})
         s = get_settings()
         cache = KnowledgeCache(_knowledge_loader(tenant_id))
-        llm_cfg = tenant.config["llm"]
-        llm = (GeminiDeveloperLLM(s.gemini_api_key, llm_cfg["model"], llm_cfg["temperature"], llm_cfg["max_output_tokens"])
-               if s.use_real_llm else FakeLLM(cache.get))
-        _services[tenant_id] = DialogueService(tenant, _store(), llm, cache, s.ip_hash_salt)
+        llm = _llm(tenant.config["llm"], s.gemini_api_key) if s.use_real_llm else FakeLLM(cache.get)
+        _services[tenant_id] = DialogueService(tenant, _store(), llm, cache, s.session_secret)
     return _services[tenant_id]
 
 
@@ -109,6 +106,19 @@ def screen_config(t: Tenant, mode: str) -> dict[str, Any]:
 @router.get("/healthz")
 async def healthz():
     return {"status": "ok"}
+
+
+@router.get("/t/{tenant_id}/health")
+async def health(tenant_id: str):
+    """会話に要る部品の状態。DB が止まっても会話は続くので、監視はここを見る。"""
+    svc = service_for(tenant_id)
+    try:
+        await svc.store.daily_cost(tenant_id, "2000-01-01")
+    except Exception:  # noqa: BLE001
+        pass
+    memory_only = isinstance(svc.store, MemoryStore)
+    return {"llm": svc.llm.name, "knowledge": len(svc.knowledge.get().items),
+            "store": "memory" if memory_only or svc.store.degraded else "db"}
 
 
 @router.get("/t/{tenant_id}/config")
