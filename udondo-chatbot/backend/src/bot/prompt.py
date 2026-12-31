@@ -13,7 +13,7 @@ NATIVE_INSTRUCTION = {
     "en": "Write the whole answer in English.",
     "zh-Hans": "请全部用简体中文回答，不要用日语。",
     "zh-Hant": "請全部用繁體中文回答，不要用日語。",
-    "ko": "모든 답변을 한국어로 작성하고 일본어를 쓰지 마세요.",
+    "ko": "모든 답변을 한국어로 작성하고 일본어를 쓰지 마세요. 손님에게 말하듯 친근한 해요체로 쓰고, 명령조는 쓰지 마세요.",
 }
 LANGUAGE_NAMES = {"ja": "日本語 ja", "en": "英語 English", "zh-Hans": "中国語の簡体字 简体中文", "zh-Hant": "中国語の繁体字 繁體中文", "ko": "韓国語 한국어"}
 
