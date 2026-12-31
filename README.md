@@ -1,5 +1,7 @@
 # udondo-chatbot
 
+> 現在の構成と使い方は [udondo-chatbot/README.md](udondo-chatbot/README.md) にある。以下の図と解説は、2026年7月までの旧版のものである。
+
 ご提示いただいたコードとアーキテクチャ（Next.js + FastAPI + Supabase + Gemini のRAG構成）を元に、データの流れやAPI・UIの関連性を可視化するための各種図（Mermaid）と解説を作成しました。
 
 ### 1. APIとUI用ファイルの流れ（データフロー）

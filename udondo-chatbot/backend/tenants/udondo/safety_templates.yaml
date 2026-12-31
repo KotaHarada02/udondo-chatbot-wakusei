@@ -1,0 +1,121 @@
+# 緊急時の質問に答える定型文。店の確認を経てから本番で使う。
+# 中国語と韓国語は下訳であり、確認が要る。
+# patterns は正規表現。「初めてやけど」「麺を切った」のような無関係な文を拾わない言い回しだけを書く。
+templates:
+  burn:
+    patterns:
+      - 'やけどを?(し(た(?!い)|て|ま|ちゃ)|負)'
+      - '火傷(?!し(な|そう)|防|注意)'
+      - '(熱湯|お湯)(が|を).{0,6}(かか(った|っち)|かぶ|浴び)'
+      - '\bburn(ed|t)\s+(my(self)?|his|her)\b(?!\s+(noodle|soup|udon|food))'
+      - '\b(got|been|was|is|am)\s+burn(ed|t)\b'
+      - '烫伤'
+      - '燙傷'
+      - '화상'
+      - '데었'
+    title: {ja: やけどをしたとき, en: If you get burned, zh-Hans: 烫伤时, zh-Hant: 燙傷時, ko: 화상을 입었을 때}
+    text:
+      ja: やけどしたら、すぐに水道の水で冷やしてくれ。痛みがひどいときや範囲が広いときは、迷わず119番に電話してくれ。
+      en: If you get burned, cool it under running tap water right away. If it is severe or covers a large area, call 119 for an ambulance.
+      zh-Hans: 烫伤后请立刻用自来水冲凉。疼痛严重或面积较大时，请马上拨打119。
+      zh-Hant: 燙傷後請立刻用自來水沖涼。疼痛嚴重或面積較大時，請馬上撥打119。
+      ko: 화상을 입었다면 바로 수돗물로 식혀 주세요. 통증이 심하거나 범위가 넓으면 망설이지 말고 119에 전화하세요.
+  injury:
+    patterns:
+      - '(けが|怪我)(を?し(た|て|ま|ちゃ)|人)'
+      - '(手|指|腕|足|顔|頭).{0,4}(切った|切って|切れた|切っちゃ|ぶつけ)'
+      - '血が.{0,3}(出|止ま)'
+      - '\binjur(ed|y)\b'
+      - '\bbleeding\b'
+      - '\bcut\s+(my|his|her)\b'
+      - '受伤'
+      - '受傷'
+      - '流血'
+      - '다쳤'
+      - '피가\s*나'
+    title: {ja: けがをしたとき, en: If you are injured, zh-Hans: 受伤时, zh-Hant: 受傷時, ko: 다쳤을 때}
+    text:
+      ja: けがをしたら、まず傷を清潔な布で押さえてくれ。血が止まらないときやひどいときは、119番に電話してくれ。
+      en: If you are injured, press a clean cloth on the wound. If the bleeding does not stop or it is serious, call 119.
+      zh-Hans: 受伤时请先用干净的布按住伤口。血止不住或伤势严重时，请拨打119。
+      zh-Hant: 受傷時請先用乾淨的布按住傷口。血止不住或傷勢嚴重時，請撥打119。
+      ko: 다쳤다면 먼저 깨끗한 천으로 상처를 눌러 주세요. 피가 멈추지 않거나 심하면 119에 전화하세요.
+  fire:
+    patterns:
+      - '火事'
+      - '火災'
+      - '火が(出|燃え)'
+      - '煙が(出|立|充満|すご)'
+      - '燃えて'
+      - '\bon fire\b'
+      - '\bthere(''s| is) (a )?(fire|smoke)\b'
+      - '\b(see|smell) (a |some )?(fire|smoke)\b'
+      - '火灾'
+      - '着火'
+      - '起火'
+      - '冒烟'
+      - '冒煙'
+      - '불이\s*(났|나)'
+      - '연기가\s*(나|났)'
+    title: {ja: 火や煙が出たとき, en: If you see fire or smoke, zh-Hans: 起火或冒烟时, zh-Hant: 起火或冒煙時, ko: 불이나 연기가 났을 때}
+    text:
+      ja: 火や煙が出たら、すぐに店の外へ出て119番に電話してくれ。消そうとして無理をしないでくれ。
+      en: If you see fire or smoke, leave the shop immediately and call 119. Do not try to put it out if it is risky.
+      zh-Hans: 起火或冒烟时，请立刻离开店铺并拨打119。不要勉强灭火。
+      zh-Hant: 起火或冒煙時，請立刻離開店鋪並撥打119。不要勉強滅火。
+      ko: 불이나 연기가 나면 바로 가게 밖으로 나가 119에 전화하세요. 무리해서 끄려고 하지 마세요.
+  sick:
+    patterns:
+      - '(気分|具合)が(悪|わる)'
+      - '(人|方|友達|友人|客|子|父|母|彼|彼女|さん|誰か).{0,6}倒れ'
+      - '意識が(な|無)'
+      - '救急車'
+      - '息が(でき|苦し)'
+      - 'アレルギーの?(症状|反応|発作)が?(出|起)'
+      - '\bambulance\b'
+      - '\bcollapsed\b'
+      - '\bunconscious\b'
+      - '\bfeel(s|ing)? (very |really )?sick\b'
+      - '\bcan''?t breathe\b'
+      - '不舒服'
+      - '晕倒'
+      - '暈倒'
+      - '救护车'
+      - '救護車'
+      - '아파요'
+      - '쓰러'
+      - '몸이\s*안\s*좋'
+    title: {ja: 具合の悪い人がいるとき, en: If someone feels sick, zh-Hans: 有人身体不适时, zh-Hant: 有人身體不適時, ko: 몸이 안 좋은 사람이 있을 때}
+    text:
+      ja: 気分が悪くなった人がいたら、無理に動かさず119番に電話してくれ。
+      en: If someone feels sick or collapses, do not move them by force and call 119.
+      zh-Hans: 如果有人身体不适或晕倒，请不要勉强移动，并拨打119。
+      zh-Hant: 如果有人身體不適或暈倒，請不要勉強移動，並撥打119。
+      ko: 몸이 안 좋아진 사람이 있으면 무리하게 움직이지 말고 119에 전화하세요.
+  suspicious:
+    patterns:
+      - '不審'
+      - '(怖|こわ|恐)い(人|客)'
+      - 'つきまと'
+      - '絡まれ'
+      - '盗撮'
+      - 'suspicious'
+      - '\bstalking\b'
+      - '\bfollowing me\b'
+      - '可疑'
+      - '跟踪'
+      - '跟蹤'
+      - '수상한'
+    title: {ja: 不審な人がいるとき, en: If there is a suspicious person, zh-Hans: 有可疑人员时, zh-Hant: 有可疑人員時, ko: 수상한 사람이 있을 때}
+    text:
+      ja: 自分の身の安全を先に守って、その場から離れてくれ。急ぐときは柱の赤いボタンを押してくれ。警備会社につながる。事件のおそれがあれば110番だ。
+      en: Put your safety first and move away. In an emergency, press the red button on the pillar to reach the security company. If it may be a crime, call 110.
+      zh-Hans: 请先确保自身安全并离开现场。紧急时请按柱子上的红色按钮，会接通保安公司。可能涉及案件时请拨打110。
+      zh-Hant: 請先確保自身安全並離開現場。緊急時請按柱子上的紅色按鈕，會接通保全公司。可能涉及案件時請撥打110。
+      ko: 먼저 자신의 안전을 지키고 그 자리를 떠나세요. 급할 때는 기둥의 빨간 버튼을 누르면 경비 회사로 연결됩니다. 사건일 우려가 있으면 110에 전화하세요.
+note:
+  ja: この案内は店が確認した定型文です
+  en: This is a standard message checked by the shop
+  zh-Hans: 此说明为店铺确认过的固定内容
+  zh-Hant: 此說明為店鋪確認過的固定內容
+  ko: 이 안내는 가게가 확인한 정해진 문구입니다
